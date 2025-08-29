@@ -163,9 +163,9 @@ const RetailerDetailPage = () => {
       setLoading(true);
       setCurrentCategories([]);
       setCurrentCategoriesTable([]);
-      console.log('Fetching categories with params:', { filter_city: cityId, filter_source: sourceId }); // Отладка
+      console.log('Fetching categories with params:', { filter_city: cityId, filter_source: sourceId });
       const response = await getCategories(cityId, sourceId);
-      console.log('Categories API response:', response.data); // Отладка
+      console.log('Categories API response:', response.data);
       const rawData = response.data?.data?.items;
 
       if (!rawData || Object.keys(rawData).length === 0) {
@@ -197,9 +197,9 @@ const RetailerDetailPage = () => {
 
   const fetchRetailerStats = async (cityId, sourceId) => {
     try {
-      console.log('Fetching retailers with params:', { cityId }); // Отладка
+      console.log('Fetching retailers with params:', { cityId });
       const response = await getSources(cityId);
-      console.log('Retailers API response:', response.data); // Отладка
+      console.log('Retailers API response:', response.data);
       const retailer = response.data.data.items.find(item => item.id === sourceId);
       if (retailer) {
         setStats({
@@ -267,13 +267,13 @@ const RetailerDetailPage = () => {
       try {
         setLoading(true);
         const citiesResponse = await getCities();
-        console.log('Cities API response:', citiesResponse.data); // Отладка
+        console.log('Cities API response:', citiesResponse.data);
         const cityList = citiesResponse.data.data.items.map(city => ({
           id: city.id,
           name: city.name
         }));
 
-        console.log('Fetched cities:', cityList); // Отладка
+        console.log('Fetched cities:', cityList);
         setCities(cityList);
 
         const userData = JSON.parse(localStorage.getItem('user_data')) || {};
@@ -426,9 +426,6 @@ const RetailerDetailPage = () => {
           <StatCard type="percentage" value={stats.medianPercentage} label="% Ниже медианы" />
           <StatCard type="dynamic" value={stats.weekDynamic} label="Динамика за 7 дней" />
         </div>
-
-        {/* Секция для отображения всех городов */}
-       
 
         {categoryStack.length > 1 && (
           <div className="mb-4 text-sm text-blue-600 dark:text-blue-400 flex flex-wrap gap-1 items-center">
