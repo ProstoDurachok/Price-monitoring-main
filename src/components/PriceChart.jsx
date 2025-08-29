@@ -1,15 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useRef } from 'react';
 import { X } from 'lucide-react';
-import axios from 'axios';
+import { useClickAway } from 'react-use';
 
-const API_BASE_URL = 'https://pricescheck.ru/api/v1';
-const API_TOKEN = 'ETNRKX7hh0Sl';
+const PriceChart = ({ isOpen, onClose, data, title, median }) => {
+  const modalRef = useRef(null);
 
-const PriceChart = ({ isOpen, onClose, data, title }) => {
+  // Закрытие модального окна при клике за его пределы
+  useClickAway(modalRef, () => {
+    onClose();
+  });
+
   if (!isOpen) return null;
 
-  const [retailers, setRetailers] = useState([]);
-  const maxValue = Math.max(...data.map(item => item.value));
+  // Фильтрация данных: убираем элементы с нулевыми или отсутствующими ценами
+  const filteredData = data.filter(item => item.value > 0);
+
+  const maxValue = Math.max(...filteredData.map(item => item.value), median);
+  const minValue = Math.min(...filteredData.map(item => item.value), median);
+  const rangeDiff = maxValue - minValue || 1;
+  const maxBarWidth = 80; // Максимальная ширина бара в процентах
 
   const formatPrice = (price) => {
     if (typeof price === 'number') {
@@ -18,44 +27,35 @@ const PriceChart = ({ isOpen, onClose, data, title }) => {
     return price;
   };
 
-  // Запрос списка ритейлеров
-  useEffect(() => {
-    const fetchRetailers = async () => {
-      try {
-        const response = await axios.get(`${API_BASE_URL}/sources/list`, {
-          params: {
-            token: API_TOKEN,
-            city_id: '5de40393-8441-4de8-8346-65497dced2fb',
-          },
-        });
-        setRetailers(response.data.data.items.map(item => item.name));
-      } catch (error) {
-        console.error('Error fetching retailers:', error);
-      }
-    };
-    fetchRetailers();
-  }, []);
-
-  // Сопоставление данных с названиями ритейлеров
-  const getRetailerName = (index) => {
-    return retailers[index] || `Ритейлер ${index + 1}`;
+  // Генерация меток шкалы с минимальным значением слева и максимальным справа
+  const getScaleMarks = () => {
+    const marks = [];
+    const step = rangeDiff / 7; // 7 меток
+    for (let i = 0; i <= 7; i++) {
+      const value = minValue + i * step;
+      marks.push(formatPrice(Math.round(value)));
+    }
+    return marks;
   };
 
-  // Генерация промежуточных меток для шкалы
-  const getScaleMarks = () => {
-    const step = maxValue / 7; // 7 меток: 0, 20, 40, 60, 80, 100, 120, max
-    return [0, 20, 40, 60, 80, 100, 120, maxValue].map(value =>
-      formatPrice(Math.round(value * maxValue / 140))
-    );
+  // Функция для нелинейного масштабирования ширины бара
+  const calculateBarWidth = (value) => {
+    const normalizedValue = (value - minValue) / rangeDiff; // Нормализация в диапазон [0, 1]
+    const logScaled = Math.log1p(normalizedValue * 9) / Math.log1p(9); // Логарифмическое сжатие
+    const barWidth = Math.max(10, Math.min(logScaled * maxBarWidth, maxBarWidth)); // Минимальная 10%, максимальная 80%
+    return barWidth;
   };
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white dark:bg-[#012F3A] rounded-xl max-w-5xl max-h-[90vh] w-full overflow-auto">
+      <div
+        ref={modalRef}
+        className="bg-white dark:bg-[#012F3A] rounded-xl max-w-5xl max-h-[90vh] w-full overflow-auto"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-slate-700">
-          <h2 className="text-lg text-center w-full font-semibold text-gray-900 text-black dark:text-white">
-            {title || "Туалетное крем-мыло для лица и тела Caring cream bar, DURU, 90г"}
+          <h2 className="text-lg text-center w-full font-semibold text-gray-900 dark:text-white">
+            {title || 'Название товара'}
           </h2>
           <button
             onClick={onClose}
@@ -68,33 +68,38 @@ const PriceChart = ({ isOpen, onClose, data, title }) => {
         {/* Chart */}
         <div className="p-6 relative">
           <div className="space-y-4">
-            {data.map((item, index) => {
-              const barWidth = (item.value / maxValue) * 100;
+            {filteredData.map((item, index) => {
+              // Нормализация ширины бара с нелинейным масштабированием
+              const barWidth = calculateBarWidth(item.value);
+              const isMedian = Math.abs(item.value - median) < 0.01; // Проверка на совпадение с медианой
+              const barColor = isMedian ? '#FFD54F' : item.color || '#7EC8E3'; // Регулярная цена по умолчанию
 
               return (
                 <div key={index} className="flex items-center space-x-4">
                   {/* Название ритейлера */}
-                  <div className="w-[100px] text-sm text-gray-700 text-black dark:text-white text-right">
-                    {getRetailerName(index)}
+                  <div className="w-[100px] text-sm text-gray-700 dark:text-white text-right">
+                    {item.network || item.name || 'Сеть'}
                   </div>
 
                   {/* Бар */}
-                  <div className="flex-1 relative w-auto">
-                    <div className="h-8 rounded-md overflow-hidden relative max-w-[800px]">
+                  <div className="flex-1 relative w-auto max-w-[800px]">
+                    <div className="h-8 rounded-md overflow-hidden relative">
                       <div
-                        className="h-full max-w-7xl transition-all duration-500 ease-out"
+                        className="h-full transition-all duration-500 ease-out"
                         style={{
-                          width: `${barWidth > 0 ? barWidth : 0}%`,
-                          backgroundColor: item.color,
+                          width: `${barWidth}%`, // Используем рассчитанную ширину
+                          backgroundColor: barColor,
                         }}
                       />
-                      {/* Пунктирная линия посередине */}
-                      <div className="absolute inset-y-0 left-0 w-full border-t border-dashed border-gray-400 opacity-50 top-1/2 transform"></div>
                     </div>
-                    {/* Цена, позиционированная сразу после заполненной части */}
+                    {/* Цена, справа от бара */}
                     <div
                       className="absolute top-1/2 transform -translate-y-1/2 text-sm font-medium text-black dark:text-white whitespace-nowrap"
-                      style={{ left: `${(barWidth - 5) > 0 ? (barWidth - 5) : barWidth}%`, 'margin-left': '4px' }}
+                      style={{
+                        left: `${barWidth}%`,
+                        marginLeft: '4px',
+                        textAlign: 'left',
+                      }}
                     >
                       {formatPrice(item.value)}
                     </div>
@@ -106,18 +111,18 @@ const PriceChart = ({ isOpen, onClose, data, title }) => {
 
           {/* Шкала цен снизу */}
           <div>
-            <div className="mt-4 flex justify-between text-xs text-black dark:text-white ml-[120px] border-t border-black">
+            <div className="mt-4 flex justify-between text-xs text-black dark:text-white ml-[120px] max-w-[800px] border-t border-black">
               {getScaleMarks().map((mark, index) => (
-                <div className='flex flex-col align-center items-center justify-center'>
-                  <div className='flex w-1 my-auto min-h-[10px] border-r border-black'></div>
-                  <span key={index}>{mark}</span>
+                <div key={index} className="flex flex-col items-center justify-center">
+                  <div className="w-1 my-auto min-h-[10px] border-r border-black"></div>
+                  <span>{mark}</span>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Легенда внизу по центру */}
-          <div className="w-auto mt-4 items-left flex flex-col justify-center text-sm absolute right-[35px] rounded-[5px] bottom-[60px] p-1 bg-white dark:bg-[#012F3A]">
+          {/* Легенда */}
+          <div className="w-auto mt-4 flex flex-col justify-center text-sm absolute right-[35px] rounded-[5px] bottom-[60px] p-1 bg-white dark:bg-[#012F3A]">
             <div className="flex items-center space-x-2">
               <div className="w-4 h-4 rounded" style={{ backgroundColor: '#7EC8E3' }}></div>
               <span className="text-black dark:text-white">Регулярная цена</span>

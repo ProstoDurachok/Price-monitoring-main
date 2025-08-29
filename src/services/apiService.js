@@ -1,13 +1,10 @@
 import axios from 'axios';
 
-const API_TOKEN = 'ETNRKX7hh0Sl';
-const API_BASE_URL = 'https://pricescheck.ru/api/v1/'; // Replace with actual API URL
-
 // Create axios instance with default config
 const apiClient = axios.create({
-  baseURL: API_BASE_URL,
+  baseURL: process.env.REACT_APP_API_BASE_URL,
   headers: {
-    'Authorization': `Bearer ${API_TOKEN}`,
+    'Authorization': `Bearer ${process.env.REACT_APP_API_TOKEN}`,
     'Content-Type': 'application/json'
   }
 });

@@ -7,12 +7,6 @@ const CategoryTable = ({ categories, onRowClick, title = "Динамика ме�
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
-  console.log('Categories for table:', categories); // Отладка
-  categories.forEach((cat, index) => {
-    console.log(`Category ${index + 1} medianData:`, cat.medianData);
-    console.log(`Category ${index + 1} medianOpacity:`, cat.medianOpacity);
-  });
-
   const handleSort = (field) => {
     if (sortField === field) {
       setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
@@ -67,7 +61,7 @@ const CategoryTable = ({ categories, onRowClick, title = "Динамика ме�
     return 'text-gray-600 dark:text-gray-400';
   };
 
-  const labels = ['<50', '50-40', '40-30', '30-20', '20-10', '10-0', '=', '0-10', '10-20', '20-30', '30-40', '40-50'];
+  const labels = ['<50', '50-40', '40-30', '30-20', '20-10', '10-0', '=', '0-10', '10-20', '20-30', '30-40', '40-50', '>50'];
 
   return (
     <div className="bg-white dark:bg-[#014252] overflow-hidden rounded-lg border border-gray-200 dark:border-[#80A1A9]">
@@ -101,7 +95,7 @@ const CategoryTable = ({ categories, onRowClick, title = "Динамика ме�
                 Медиана
               </div>
             </th>
-            <th colSpan={5}>
+            <th colSpan={6}>
               <div className="text-center font-medium text-black dark:text-white">
                 Дороже медианы
               </div>
@@ -183,17 +177,17 @@ const CategoryTable = ({ categories, onRowClick, title = "Динамика ме�
                 <td className="px-3 py-3 text-center text-sm text-gray-600 dark:text-gray-400">
                   {category.totalSku || 0}
                 </td>
-                {category.medianData.map((value, i) => (
+                {(category.medianData || []).map((value, i) => (  // Fix: (category.medianData || []).map to avoid undefined
                   <td
                     key={i}
                     className="px-1 py-3 text-center text-sm"
                     style={{
                       backgroundColor: value > 0
                         ? i < 6
-                          ? `rgba(71, 197, 81, ${Math.min(category.medianOpacity[i] / 4, 1)})`
+                          ? `rgba(71, 197, 81, ${Math.min((category.medianOpacity?.[i] || 0) / 4, 1)})`  // Fix: ?. to avoid undefined
                           : i === 6
                           ? 'transparent'
-                          : `rgba(255, 99, 71, ${Math.min(category.medianOpacity[i] / 4, 1)})`
+                          : `rgba(255, 99, 71, ${Math.min((category.medianOpacity?.[i] || 0) / 4, 1)})`
                         : 'transparent'
                     }}
                   >

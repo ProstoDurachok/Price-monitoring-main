@@ -83,7 +83,8 @@ const RetailerDetailPage = () => {
           cat.prices?.p220 || 0,
           cat.prices?.p230 || 0,
           cat.prices?.p240 || 0,
-          cat.prices?.p250 || 0
+          cat.prices?.p250 || 0,
+          cat.prices?.p260 || 0  // Добавлен p260 для >50
         ],
         medianOpacity: [
           cat.prices?.p160_k || 0,
@@ -97,7 +98,8 @@ const RetailerDetailPage = () => {
           cat.prices?.p220_k || 0,
           cat.prices?.p230_k || 0,
           cat.prices?.p240_k || 0,
-          cat.prices?.p250_k || 0
+          cat.prices?.p250_k || 0,
+          cat.prices?.p260_k || 0  // Добавлен p260_k
         ],
         children: buildCategoryTreeTable(flatList, cat.id)
       }));
@@ -137,7 +139,7 @@ const RetailerDetailPage = () => {
   };
 
   const handleCategoryClick = (category) => {
-    if (category.hasChildren && category.children?.length > 0) {
+    if (category.children?.length > 0) {  // Изменено: проверка только на length > 0 для проваливания в дочерние
       setCategoryStack(prev => [...prev, category.children]);
       setCurrentCategories(category.children);
       setCurrentCategoriesTable(category.children);
@@ -163,13 +165,10 @@ const RetailerDetailPage = () => {
       setLoading(true);
       setCurrentCategories([]);
       setCurrentCategoriesTable([]);
-      console.log('Fetching categories with params:', { filter_city: cityId, filter_source: sourceId });
       const response = await getCategories(cityId, sourceId);
-      console.log('Categories API response:', response.data);
       const rawData = response.data?.data?.items;
 
       if (!rawData || Object.keys(rawData).length === 0) {
-        console.warn('No categories returned from API');
         setCategoryOptions([]);
         setCategoryOptionsTable([]);
         setCurrentCategories([]);
@@ -197,9 +196,7 @@ const RetailerDetailPage = () => {
 
   const fetchRetailerStats = async (cityId, sourceId) => {
     try {
-      console.log('Fetching retailers with params:', { cityId });
       const response = await getSources(cityId);
-      console.log('Retailers API response:', response.data);
       const retailer = response.data.data.items.find(item => item.id === sourceId);
       if (retailer) {
         setStats({
@@ -267,13 +264,11 @@ const RetailerDetailPage = () => {
       try {
         setLoading(true);
         const citiesResponse = await getCities();
-        console.log('Cities API response:', citiesResponse.data);
         const cityList = citiesResponse.data.data.items.map(city => ({
           id: city.id,
           name: city.name
         }));
 
-        console.log('Fetched cities:', cityList);
         setCities(cityList);
 
         const userData = JSON.parse(localStorage.getItem('user_data')) || {};
