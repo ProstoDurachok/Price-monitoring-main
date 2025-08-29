@@ -44,6 +44,8 @@ const RetailerDetailPage = () => {
     weekDynamic: '-'
   });
 
+  const DEFAULT_CITY_ID = '89724176-7911-4116-b035-fb79aafaa41f'; // Москва
+
   const sanitizeText = (text) => {
     if (!text) return '';
     return text.replace(/&nbsp;|\u00A0|\s+/g, ' ').replace(/\.+/g, '').trim();
@@ -66,8 +68,8 @@ const RetailerDetailPage = () => {
       .map(cat => ({
         id: cat.id,
         name: sanitizeText(cat.children_titles || cat.name),
-        discount: cat.sum_delta ? `${cat.sum_delta}%` : '0%',
-        weekDynamic: cat.last_delta ?? '-',
+        discount: cat.sum_delta ? `${parseFloat(cat.sum_delta).toFixed(1)}%` : '0%',
+        weekDynamic: cat.last_delta ? `${cat.last_delta >= 0 ? '+' : ''}${parseFloat(cat.last_delta).toFixed(1)}` : '-',
         totalSku: cat.sum || 0,
         medianData: [
           cat.prices?.p160 || 0,
@@ -119,16 +121,16 @@ const RetailerDetailPage = () => {
     }
   };
 
-  const setSelectedCityTest = (cityId) => {
+  const setSelectedCityTest = (city) => {
     try {
       const userData = JSON.parse(localStorage.getItem('user_data')) || {};
       localStorage.setItem('user_data', JSON.stringify({
         ...userData,
-        selected_city: cityId
+        selected_city: city.id
       }));
-      setSelectedCity(cityId);
-      fetchRetailerStats(cityId, retailerId);
-      fetchCategories(cityId, retailerId);
+      setSelectedCity(city.id);
+      fetchRetailerStats(city.id, retailerId);
+      fetchCategories(city.id, retailerId);
     } catch {
       console.error('Error saving city to localStorage');
     }
@@ -161,10 +163,13 @@ const RetailerDetailPage = () => {
       setLoading(true);
       setCurrentCategories([]);
       setCurrentCategoriesTable([]);
+      console.log('Fetching categories with params:', { filter_city: cityId, filter_source: sourceId }); // Отладка
       const response = await getCategories(cityId, sourceId);
-      const rawData = response.data?.data;
+      console.log('Categories API response:', response.data); // Отладка
+      const rawData = response.data?.data?.items;
 
-      if (!rawData) {
+      if (!rawData || Object.keys(rawData).length === 0) {
+        console.warn('No categories returned from API');
         setCategoryOptions([]);
         setCategoryOptionsTable([]);
         setCurrentCategories([]);
@@ -174,11 +179,7 @@ const RetailerDetailPage = () => {
         return;
       }
 
-      const allValues = Object.values(rawData)
-        .filter(v => v && typeof v === 'object')
-        .map(c => Object.values(c))
-        .flat();
-
+      const allValues = Object.values(rawData);
       const tree = buildCategoryTree(allValues);
       const treeTable = buildCategoryTreeTable(allValues);
       setCategoryOptions(tree);
@@ -196,15 +197,19 @@ const RetailerDetailPage = () => {
 
   const fetchRetailerStats = async (cityId, sourceId) => {
     try {
+      console.log('Fetching retailers with params:', { cityId }); // Отладка
       const response = await getSources(cityId);
+      console.log('Retailers API response:', response.data); // Отладка
       const retailer = response.data.data.items.find(item => item.id === sourceId);
       if (retailer) {
         setStats({
-          discount: `${retailer.sum_delta || 0}%`,
+          discount: `${retailer.sum_delta ? parseFloat(retailer.sum_delta).toFixed(1) : 0}%`,
           totalSku: retailer.sum || 0,
-          medianPercentage: retailer.prices?.p110 ? `${retailer.prices.p110}%` : '0%',
-          weekDynamic: retailer.last_delta ?? '-'
+          medianPercentage: retailer.prices?.p110 ? `${parseFloat(retailer.prices.p110).toFixed(1)}%` : '0%',
+          weekDynamic: retailer.last_delta ? `${retailer.last_delta >= 0 ? '+' : ''}${parseFloat(retailer.last_delta).toFixed(1)}` : '-'
         });
+      } else {
+        console.warn('Retailer not found for ID:', sourceId);
       }
     } catch (error) {
       console.error('Error fetching retailer stats:', error);
@@ -260,33 +265,38 @@ const RetailerDetailPage = () => {
   useEffect(() => {
     const fetchData = async () => {
       try {
+        setLoading(true);
         const citiesResponse = await getCities();
+        console.log('Cities API response:', citiesResponse.data); // Отладка
         const cityList = citiesResponse.data.data.items.map(city => ({
           id: city.id,
           name: city.name
         }));
 
+        console.log('Fetched cities:', cityList); // Отладка
         setCities(cityList);
 
         const userData = JSON.parse(localStorage.getItem('user_data')) || {};
         const defaultCity = cityList.find(city => city.id === userData.selected_city) ||
-                           cityList.find(city => city.name.toLowerCase() === 'москва') ||
+                           cityList.find(city => city.id === DEFAULT_CITY_ID) ||
                            cityList[0];
-        setSelectedCity(defaultCity.id);
+        setSelectedCity(defaultCity?.id || DEFAULT_CITY_ID);
 
         getRetailData();
-        await fetchRetailerStats(defaultCity.id, retailerId);
-        await fetchCategories(defaultCity.id, retailerId);
+        if (retailerId) {
+          await fetchRetailerStats(defaultCity?.id || DEFAULT_CITY_ID, retailerId);
+          await fetchCategories(defaultCity?.id || DEFAULT_CITY_ID, retailerId);
+        }
       } catch (error) {
         console.error('Error loading initial data:', error);
         setLoading(false);
       }
     };
 
-    if (retailerId || retailerName) {
+    if (retailerName) {
       fetchData();
     }
-  }, [retailerId, retailerName]);
+  }, [retailerName, retailerId]);
 
   useClickAway(categoryRef, () => {
     setIsCategoryOpen(false);
@@ -387,14 +397,18 @@ const RetailerDetailPage = () => {
             <div className="relative inline-block">
               <select
                 value={selectedCity || ''}
-                onChange={(e) => setSelectedCityTest(e.target.value)}
+                onChange={(e) => setSelectedCityTest({ id: e.target.value, name: cities.find(city => city.id === e.target.value)?.name })}
                 className="px-4 py-2 h-[42px] border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent appearance-none transition-colors duration-200"
               >
-                {cities.map((city) => (
-                  <option key={city.id} value={city.id}>
-                    {city.name}
-                  </option>
-                ))}
+                {cities.length === 0 ? (
+                  <option value="">Города не найдены</option>
+                ) : (
+                  cities.map((city) => (
+                    <option key={city.id} value={city.id}>
+                      {city.name}
+                    </option>
+                  ))
+                )}
               </select>
               <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-gray-700 dark:text-gray-300">
                 <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
@@ -405,12 +419,16 @@ const RetailerDetailPage = () => {
           </div>
         </div>
 
+        {/* Карточки статистики */}
         <div className="flex items-center justify-start gap-[20px] pb-[30px]">
           <StatCard type="discount" value={stats.discount} label="Среднее отклонение" />
           <StatCard type="sku" value={stats.totalSku} label="Общее SKU" />
           <StatCard type="percentage" value={stats.medianPercentage} label="% Ниже медианы" />
           <StatCard type="dynamic" value={stats.weekDynamic} label="Динамика за 7 дней" />
         </div>
+
+        {/* Секция для отображения всех городов */}
+       
 
         {categoryStack.length > 1 && (
           <div className="mb-4 text-sm text-blue-600 dark:text-blue-400 flex flex-wrap gap-1 items-center">

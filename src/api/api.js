@@ -1,3 +1,4 @@
+// api.js
 import axios from 'axios';
 
 const API_BASE_URL = 'https://pricescheck.ru/api/v1/';
@@ -30,3 +31,6 @@ export const getProducts = (cityId, sourceId, categoryId) =>
   api.get('/products/list', {
     params: { city_id: cityId, source_id: sourceId, category_id: categoryId, token: API_TOKEN },
   });
+
+
+// CategoryTable.jsx

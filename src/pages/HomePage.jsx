@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useClickAway } from 'react-use';
@@ -88,10 +87,24 @@ const HomePage = () => {
     setIsCityOpen(false);
   });
 
+  // Отключение прокрутки страницы при открытом выпадающем списке городов
+  useEffect(() => {
+    if (isCityOpen) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = 'auto';
+    }
+    // Очистка при размонтировании компонента
+    return () => {
+      document.body.style.overflow = 'auto';
+    };
+  }, [isCityOpen]);
+
   const fetchRetailersByCity = async (cityId) => {
     try {
       setLoading(true);
       const response = await getSources(cityId);
+      console.log('Retailers API response:', response.data);
       const mappedRetailers = response.data.data.items.map(item => ({
         id: item.id,
         name: item.name,
@@ -117,18 +130,15 @@ const HomePage = () => {
   const fetchCategories = async (cityId, sourceId) => {
     try {
       const response = await getCategories(cityId, sourceId);
-      const rawData = response.data?.data;
+      console.log('Categories API response:', response.data);
+      const rawData = response.data?.data?.items;
 
       if (!rawData) {
         setCategoryOptions([]);
         return;
       }
 
-      const allValues = Object.values(rawData)
-        .filter(v => v && typeof v === 'object')
-        .map(c => Object.values(c))
-        .flat();
-
+      const allValues = Object.values(rawData);
       const tree = buildCategoryTree(allValues);
       setCategoryOptions(tree);
     } catch (error) {
@@ -165,16 +175,15 @@ const HomePage = () => {
       try {
         setLoading(true);
         const citiesResponse = await getCities();
+        console.log('Cities API response:', citiesResponse.data);
         const cityList = citiesResponse.data.data.items.map(city => ({
           id: city.id,
           name: city.name
         }));
 
-        console.log('Fetched cities:', cityList); // Отладка: проверяем, сколько городов пришло
-
+        console.log('Fetched cities:', cityList);
         setCities(cityList);
 
-        // Проверяем localStorage для сохранённого города
         const userData = JSON.parse(localStorage.getItem('user_data')) || {};
         const savedCityId = userData.selected_city;
         const defaultCity = cityList.find(city => city.id === savedCityId) ||
