@@ -11,26 +11,24 @@ import Logo from '../assets/logo.svg';
 import LogoWhite from '../assets/logoWhite.svg';
 import { useTheme } from '../contexts/ThemeContext';
 import { SearchBar } from '../components/SearchBar.tsx';
+import { useSearch } from '../contexts/SearchContext';
 
-// Удаление лишних пробелов, точек и т.д.
 const sanitizeText = (text) => {
   if (!text) return '';
   return text.replace(/&nbsp;|\u00A0|\s+/g, ' ').replace(/\.+/g, '').trim();
 };
 
-// Построение дерева категорий из flat-списка
 const buildCategoryTree = (flatList, parentId = null) => {
   return flatList
-    .filter(cat => cat.pid === parentId)
+    .filter(cat => (cat.pid || null) === parentId)
     .map(cat => ({
       id: cat.id,
       name: sanitizeText(cat.children_titles || cat.name),
       hasChildren: cat.has_children === true,
-      children: buildCategoryTree(flatList, cat.id)
+      children: buildCategoryTree(flatList, cat.id),
     }));
 };
 
-// Компонент для отображения дерева категорий
 const CategoryTree = ({ categories, onSelect }) => {
   const [openIds, setOpenIds] = useState([]);
 
@@ -74,10 +72,12 @@ const HomePage = () => {
   const [loading, setLoading] = useState(true);
   const [isCategoryOpen, setIsCategoryOpen] = useState(false);
   const [isCityOpen, setIsCityOpen] = useState(false);
+  const [isSearch, setIsSearch] = useState(false);
 
   const navigate = useNavigate();
   const categoryRef = useRef(null);
   const cityRef = useRef(null);
+  const { setSearchResults } = useSearch();
 
   useClickAway(categoryRef, () => {
     setIsCategoryOpen(false);
@@ -87,14 +87,12 @@ const HomePage = () => {
     setIsCityOpen(false);
   });
 
-  // Отключение прокрутки страницы при открытом выпадающем списке городов
   useEffect(() => {
     if (isCityOpen) {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = 'auto';
     }
-    // Очистка при размонтировании компонента
     return () => {
       document.body.style.overflow = 'auto';
     };
@@ -104,21 +102,27 @@ const HomePage = () => {
     try {
       setLoading(true);
       const response = await getSources(cityId);
-      console.log('Retailers API response:', response.data);
       const mappedRetailers = response.data.data.items.map(item => ({
         id: item.id,
         name: item.name,
         image: item.image,
         totalSku: item.sum,
-        deviation: item.sum_delta,
-        dynamic: item.last_delta || '-',
-        productsLink: item.products_link
+        deviation: item.sum_delta ? parseFloat(item.sum_delta).toFixed(1) : 0,
+        dynamic: item.last_delta ? parseFloat(item.last_delta).toFixed(1) : '-',
+        productsLink: item.products_link,
       }));
 
       setRetailers(mappedRetailers);
 
-      if (mappedRetailers.length > 0) {
-        await fetchCategories(cityId, mappedRetailers[0].id);
+      // Select the first retailer by default if none is selected
+      if (mappedRetailers.length > 0 && !selectedRetailer) {
+        const defaultRetailer = mappedRetailers[0];
+        setSelectedRetailer(defaultRetailer.id);
+        saveToLocalStore(cityId, defaultRetailer.id);
+        localStorage.setItem('retailerName', defaultRetailer.name);
+        await fetchCategories(cityId, defaultRetailer.id);
+      } else if (mappedRetailers.length > 0) {
+        await fetchCategories(cityId, selectedRetailer);
       }
     } catch (error) {
       console.error('Error fetching retailers:', error);
@@ -130,7 +134,6 @@ const HomePage = () => {
   const fetchCategories = async (cityId, sourceId) => {
     try {
       const response = await getCategories(cityId, sourceId);
-      console.log('Categories API response:', response.data);
       const rawData = response.data?.data?.items;
 
       if (!rawData) {
@@ -151,12 +154,12 @@ const HomePage = () => {
       const userData = JSON.parse(localStorage.getItem('user_data')) || {
         selected_city: null,
         selected_retailer: null,
-        selected_category: null
+        selected_category: null,
       };
       localStorage.setItem('user_data', JSON.stringify({
         ...userData,
         selected_city: selectedCity,
-        selected_retailer: selectedRetailer
+        selected_retailer: selectedRetailer,
       }));
     } catch (error) {
       console.error('Error saving to localStorage:', error);
@@ -175,37 +178,48 @@ const HomePage = () => {
       try {
         setLoading(true);
         const citiesResponse = await getCities();
-        console.log('Cities API response:', citiesResponse.data);
         const cityList = citiesResponse.data.data.items.map(city => ({
           id: city.id,
-          name: city.name
+          name: city.name,
         }));
 
-        console.log('Fetched cities:', cityList);
         setCities(cityList);
 
         const userData = JSON.parse(localStorage.getItem('user_data')) || {};
         const savedCityId = userData.selected_city;
-        const defaultCity = cityList.find(city => city.id === savedCityId) ||
-                           cityList.find(city => city.name.toLowerCase() === 'москва') ||
-                           cityList[0];
+        const savedRetailerId = userData.selected_retailer;
+        const defaultCity =
+          cityList.find(city => city.id === savedCityId) ||
+          cityList.find(city => city.name.toLowerCase() === 'москва') ||
+          cityList[0];
 
         if (defaultCity) {
           setSelectedCity(defaultCity.id);
-          saveToLocalStore(defaultCity.id, selectedRetailer);
+          setSelectedRetailer(savedRetailerId || '');
+          saveToLocalStore(defaultCity.id, savedRetailerId);
           await fetchRetailersByCity(defaultCity.id);
         } else {
           console.error('No default city found');
-          setLoading(false);
         }
+
+        // Reset search on home page load
+        setSearchResults([]);
+        const queryParams = new URLSearchParams(window.location.search);
+        if (queryParams.has('search')) {
+          queryParams.delete('search');
+          navigate(`/?${queryParams.toString()}`, { replace: true });
+        }
+        setIsSearch(false);
       } catch (error) {
         console.error('Error loading initial data:', error);
+        setLoading(false);
+      } finally {
         setLoading(false);
       }
     };
 
     fetchData();
-  }, []);
+  }, [setSearchResults, navigate]);
 
   useEffect(() => {
     if (selectedCity && selectedRetailer) {
@@ -226,7 +240,7 @@ const HomePage = () => {
 
   return (
     <div className="min-h-screen bg-[#F8F8F8] dark:bg-[#012F3A] transition-colors duration-200">
-      <Header />
+      <Header selectedRetailer={selectedRetailer} />
 
       <div className="mx-8 px-4 py-4 bg-white dark:bg-[#014252] rounded-[6px] mb-18">
         <div className="mb-8 flex justify-between items-center bg-white dark:bg-[#014252]">
@@ -236,79 +250,83 @@ const HomePage = () => {
 
           <div className="flex flex-wrap items-start gap-4 relative z-10 my-auto">
             <SearchBar />
-            <div className="relative" ref={categoryRef}>
-              <div className="relative inline-block">
-                <button
-                  onClick={() => setIsCategoryOpen(prev => !prev)}
-                  className="pl-4 py-2 pr-10 border border-gray-300 h-[42px] dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-[#014252] transition-colors"
-                >
-                  Категории
-                </button>
-                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-gray-700 dark:text-gray-300">
-                  <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
-                    <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/>
-                  </svg>
-                </div>
-              </div>
+            {!isSearch && (
+              <>
+                <div className="relative" ref={categoryRef}>
+                  <div className="relative inline-block">
+                    <button
+                      onClick={() => setIsCategoryOpen(prev => !prev)}
+                      className="pl-4 py-2 pr-10 border border-gray-300 h-[42px] dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-[#014252] transition-colors"
+                    >
+                      Категории
+                    </button>
+                    <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-gray-700 dark:text-gray-300">
+                      <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+                        <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/>
+                      </svg>
+                    </div>
+                  </div>
 
-              {isCategoryOpen && (
-                <div className="absolute left-0 mt-2 w-auto min-w-[200px] max-h-[300px] overflow-y-auto bg-white dark:bg-[#014252] border border-gray-300 dark:border-slate-600 rounded-lg shadow-lg p-3 z-20">
-                  <h2 className="text-sm font-medium mb-2 text-gray-700 dark:text-white">
-                    Выберите категорию
-                  </h2>
-                  {categoryOptions.length > 0 ? (
-                    <CategoryTree
-                      categories={categoryOptions}
-                      onSelect={(category) => {
-                        setIsCategoryOpen(false);
-                        navigate(`/category/${category.id}`);
-                      }}
-                    />
-                  ) : (
-                    <p className="text-gray-500 dark:text-gray-400 text-sm">Категории не найдены</p>
+                  {isCategoryOpen && (
+                    <div className="absolute left-0 mt-2 w-auto min-w-[200px] max-h-[300px] overflow-y-auto bg-white dark:bg-[#014252] border border-gray-300 dark:border-slate-600 rounded-lg shadow-lg p-3 z-20">
+                      <h2 className="text-sm font-medium mb-2 text-gray-700 dark:text-white">
+                        Выберите категорию
+                      </h2>
+                      {categoryOptions.length > 0 ? (
+                        <CategoryTree
+                          categories={categoryOptions}
+                          onSelect={(category) => {
+                            setIsCategoryOpen(false);
+                            navigate(`/retailer/${selectedRetailer}_${localStorage.getItem('retailerName')}/category/${category.id}`);
+                          }}
+                        />
+                      ) : (
+                        <p className="text-gray-500 dark:text-gray-400 text-sm">Категории не найдены</p>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
 
-            <div className="relative" ref={cityRef}>
-              <div className="relative inline-block">
-                <button
-                  onClick={() => setIsCityOpen(prev => !prev)}
-                  className="pl-4 py-2 pr-10 border border-gray-300 h-[42px] dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-[#014252] transition-colors"
-                >
-                  {cities.find(city => city.id === selectedCity)?.name || 'Выберите город'}
-                </button>
-                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-gray-700 dark:text-gray-300">
-                  <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
-                    <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/>
-                  </svg>
-                </div>
-              </div>
+                <div className="relative" ref={cityRef}>
+                  <div className="relative inline-block">
+                    <button
+                      onClick={() => setIsCityOpen(prev => !prev)}
+                      className="pl-4 py-2 pr-10 border border-gray-300 h-[42px] dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-[#014252] transition-colors"
+                    >
+                      {cities.find(city => city.id === selectedCity)?.name || 'Выберите город'}
+                    </button>
+                    <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-gray-700 dark:text-gray-300">
+                      <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+                        <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/>
+                      </svg>
+                    </div>
+                  </div>
 
-              {isCityOpen && (
-                <div className="absolute left-0 mt-2 w-auto min-w-[200px] max-h-[300px] overflow-y-auto bg-white dark:bg-[#014252] border border-gray-300 dark:border-slate-600 rounded-lg shadow-lg p-3 z-20">
-                  <h2 className="text-sm font-medium mb-2 text-gray-700 dark:text-white">
-                    Выберите город
-                  </h2>
-                  {cities.length > 0 ? (
-                    <ul className="pl-2 text-sm space-y-1">
-                      {cities.map(city => (
-                        <li
-                          key={city.id}
-                          onClick={() => setSelectedCityTest(city)}
-                          className={`cursor-pointer hover:underline text-gray-800 dark:text-gray-100 ${city.id === selectedCity ? 'font-bold' : ''}`}
-                        >
-                          {city.name}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-gray-500 dark:text-gray-400 text-sm">Города не найдены</p>
+                  {isCityOpen && (
+                    <div className="absolute left-0 mt-2 w-auto min-w-[200px] max-h-[300px] overflow-y-auto bg-white dark:bg-[#014252] border border-gray-300 dark:border-slate-600 rounded-lg shadow-lg p-3 z-20">
+                      <h2 className="text-sm font-medium mb-2 text-gray-700 dark:text-white">
+                        Выберите город
+                      </h2>
+                      {cities.length > 0 ? (
+                        <ul className="pl-2 text-sm space-y-1">
+                          {cities.map(city => (
+                            <li
+                              key={city.id}
+                              onClick={() => setSelectedCityTest(city)}
+                              className={`cursor-pointer hover:underline text-gray-800 dark:text-gray-100 ${city.id === selectedCity ? 'font-bold' : ''}`}
+                            >
+                              {city.name}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-gray-500 dark:text-gray-400 text-sm">Города не найдены</p>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -327,6 +345,7 @@ const HomePage = () => {
                 key={retailer.id}
                 retailer={retailer}
                 onClick={handleRetailerClick}
+                isSelected={retailer.id === selectedRetailer}
               />
             ))}
           </div>

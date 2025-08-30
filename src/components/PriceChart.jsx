@@ -109,20 +109,10 @@ const PriceChart = ({ isOpen, onClose, data, title, median }) => {
             })}
           </div>
 
-          {/* Шкала цен снизу */}
-          <div>
-            <div className="mt-4 flex justify-between text-xs text-black dark:text-white ml-[120px] max-w-[800px] border-t border-black">
-              {getScaleMarks().map((mark, index) => (
-                <div key={index} className="flex flex-col items-center justify-center">
-                  <div className="w-1 my-auto min-h-[10px] border-r border-black"></div>
-                  <span>{mark}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+         
 
           {/* Легенда */}
-          <div className="w-auto mt-4 flex flex-col justify-center text-sm absolute right-[35px] rounded-[5px] bottom-[60px] p-1 bg-white dark:bg-[#012F3A]">
+          <div className="w-auto mt-4 flex flex-col justify-center text-sm absolute right-[35px] rounded-[5px] bottom-[10px] p-1 bg-white dark:bg-[#012F3A]">
             <div className="flex items-center space-x-2">
               <div className="w-4 h-4 rounded" style={{ backgroundColor: '#7EC8E3' }}></div>
               <span className="text-black dark:text-white">Регулярная цена</span>

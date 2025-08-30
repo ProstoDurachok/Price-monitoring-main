@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useClickAway } from 'react-use';
-import { useParams, Link, useLocation } from 'react-router-dom';
+import { useParams, Link, useLocation, useNavigate } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import Header from '../components/Header';
 import { getCategories, getSources, getCities } from '../api/api';
@@ -12,12 +12,15 @@ import LogoImgWhite from '../assets/logoImgWhite.svg';
 import Logo from '../assets/logo.svg';
 import LogoWhite from '../assets/logoWhite.svg';
 import { SearchBar } from '../components/SearchBar.tsx';
-import { useNavigate } from 'react-router-dom';
+import { useSearch } from '../contexts/SearchContext';
 
 const RetailerDetailPage = () => {
   const { isDark } = useTheme();
   const navigate = useNavigate();
   const { retailerName } = useParams();
+  const location = useLocation();
+  const queryParams = new URLSearchParams(location.search);
+  const { setSearchResults } = useSearch();
   const [isCategoryOpen, setIsCategoryOpen] = useState(false);
   const [selectedCity, setSelectedCity] = useState(null);
   const [selectedRetailer, setSelectedRetailer] = useState('');
@@ -25,23 +28,19 @@ const RetailerDetailPage = () => {
   const [retailerId, setRetailerId] = useState('');
   const [retailerDisplayName, setRetailerDisplayName] = useState('');
   const [cities, setCities] = useState([]);
-  const location = useLocation();
-  const queryParams = new URLSearchParams(location.search);
-  const filterCity = queryParams.get('city');
-  const filterSource = queryParams.get('source');
   const categoryRef = useRef(null);
   const [categoryOptions, setCategoryOptions] = useState([]);
   const [categoryOptionsTable, setCategoryOptionsTable] = useState([]);
   const [categoryStack, setCategoryStack] = useState([]);
-  const [currentCategories, setCurrentCategories] = useState([]);
   const [currentCategoriesTable, setCurrentCategoriesTable] = useState([]);
   const [selectedPath, setSelectedPath] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [stats, setStats] = useState({
-    discount: '0%',
+    discount: '0 %',
     totalSku: 0,
-    medianPercentage: '0%',
-    weekDynamic: '-'
+    medianPercentage: '0 %',
+    weekDynamic: '-',
   });
 
   const DEFAULT_CITY_ID = '89724176-7911-4116-b035-fb79aafaa41f'; // Москва
@@ -58,7 +57,7 @@ const RetailerDetailPage = () => {
         id: cat.id,
         name: sanitizeText(cat.children_titles || cat.name),
         hasChildren: cat.has_children === true,
-        children: buildCategoryTree(flatList, cat.id)
+        children: buildCategoryTree(flatList, cat.id),
       }));
   };
 
@@ -68,23 +67,24 @@ const RetailerDetailPage = () => {
       .map(cat => ({
         id: cat.id,
         name: sanitizeText(cat.children_titles || cat.name),
-        discount: cat.sum_delta ? `${parseFloat(cat.sum_delta).toFixed(1)}%` : '0%',
-        weekDynamic: cat.last_delta ? `${cat.last_delta >= 0 ? '+' : ''}${parseFloat(cat.last_delta).toFixed(1)}` : '-',
+        discount: cat.sum_delta ? `${parseFloat(cat.sum_delta).toFixed(1)} %` : '0 %',
+        weekDynamic: cat.last_delta ? `${parseFloat(cat.last_delta).toFixed(1)}` : '-',
         totalSku: cat.sum || 0,
+        medianPercentage: cat.low_delta ? `${parseFloat(cat.low_delta).toFixed(1)} %` : '0 %',
         medianData: [
           cat.prices?.p160 || 0,
           cat.prices?.p150 || 0,
           cat.prices?.p140 || 0,
           cat.prices?.p130 || 0,
           cat.prices?.p120 || 0,
-          cat.prices?.p110 || 0,
+          cat.low_delta || 0,
           cat.prices?.p0 || 0,
           cat.prices?.p210 || 0,
           cat.prices?.p220 || 0,
           cat.prices?.p230 || 0,
           cat.prices?.p240 || 0,
           cat.prices?.p250 || 0,
-          cat.prices?.p260 || 0  // Добавлен p260 для >50
+          cat.prices?.p260 || 0,
         ],
         medianOpacity: [
           cat.prices?.p160_k || 0,
@@ -92,34 +92,46 @@ const RetailerDetailPage = () => {
           cat.prices?.p140_k || 0,
           cat.prices?.p130_k || 0,
           cat.prices?.p120_k || 0,
-          cat.prices?.p110_k || 0,
+          cat.low_delta ? 1 : 0,
           cat.prices?.p0_k || 0,
           cat.prices?.p210_k || 0,
           cat.prices?.p220_k || 0,
           cat.prices?.p230_k || 0,
           cat.prices?.p240_k || 0,
           cat.prices?.p250_k || 0,
-          cat.prices?.p260_k || 0  // Добавлен p260_k
+          cat.prices?.p260_k || 0,
         ],
-        children: buildCategoryTreeTable(flatList, cat.id)
+        children: buildCategoryTreeTable(flatList, cat.id),
       }));
   };
 
   const handleBreadcrumbClick = (index) => {
     if (index === -1) {
-      setCurrentCategories(categoryOptions);
       setCurrentCategoriesTable(categoryOptionsTable);
-      setCategoryStack([categoryOptions]);
+      setCategoryStack([categoryOptionsTable]);
       setSelectedPath([]);
       setSelectedCategory(null);
+      fetchRetailerStats(selectedCity, retailerId);
+      setSearchResults([]);
+      const queryParams = new URLSearchParams(location.search);
+      if (queryParams.has('search')) {
+        queryParams.delete('search');
+        navigate('/?' + queryParams.toString(), { replace: true });
+      }
     } else {
       const newStack = categoryStack.slice(0, index + 1);
       const newPath = selectedPath.slice(0, index + 1);
-      setCurrentCategories(categoryStack[index]);
-      setCurrentCategoriesTable(categoryStack[index]);
       setCategoryStack(newStack);
+      setCurrentCategoriesTable(newStack[newStack.length - 1]);
       setSelectedPath(newPath);
-      setSelectedCategory(newPath[newPath.length - 1]);
+      const parentCategory = newPath[newPath.length - 1];
+      setSelectedCategory(parentCategory);
+      setStats({
+        discount: parentCategory.discount,
+        totalSku: parentCategory.totalSku,
+        medianPercentage: parentCategory.medianPercentage,
+        weekDynamic: parentCategory.weekDynamic,
+      });
     }
   };
 
@@ -128,23 +140,31 @@ const RetailerDetailPage = () => {
       const userData = JSON.parse(localStorage.getItem('user_data')) || {};
       localStorage.setItem('user_data', JSON.stringify({
         ...userData,
-        selected_city: city.id
+        selected_city: city.id,
       }));
       setSelectedCity(city.id);
-      fetchRetailerStats(city.id, retailerId);
-      fetchCategories(city.id, retailerId);
+      if (retailerId) {
+        fetchRetailerStats(city.id, retailerId);
+        fetchCategories(city.id, retailerId);
+      }
     } catch {
       console.error('Error saving city to localStorage');
+      setError('Ошибка при сохранении города.');
     }
   };
 
   const handleCategoryClick = (category) => {
-    if (category.children?.length > 0) {  // Изменено: проверка только на length > 0 для проваливания в дочерние
+    if (category.children?.length > 0) {
       setCategoryStack(prev => [...prev, category.children]);
-      setCurrentCategories(category.children);
       setCurrentCategoriesTable(category.children);
       setSelectedPath(prev => [...prev, category]);
       setSelectedCategory(category);
+      setStats({
+        discount: category.discount,
+        totalSku: category.totalSku,
+        medianPercentage: category.medianPercentage,
+        weekDynamic: category.weekDynamic,
+      });
     } else {
       setSelectedCategory(category);
       saveToLocalStore(selectedRetailer, category.id);
@@ -153,25 +173,39 @@ const RetailerDetailPage = () => {
   };
 
   const getRetailData = () => {
+    if (!retailerName) {
+      setError('Ритейлер не указан.');
+      return;
+    }
     const [id, name] = retailerName.split('_');
+    if (!id || !name) {
+      setError('Некорректный формат URL ритейлера.');
+      return;
+    }
     setRetailerId(id);
     setSelectedRetailer(id);
     setRetailerDisplayName(name);
     localStorage.setItem('retailerName', name);
+    localStorage.setItem('user_data', JSON.stringify({
+      ...JSON.parse(localStorage.getItem('user_data') || '{}'),
+      selected_retailer: id,
+    }));
   };
 
   const fetchCategories = async (cityId, sourceId) => {
+    if (!cityId || !sourceId) {
+      setError('Город или ритейлер не выбран.');
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
-      setCurrentCategories([]);
-      setCurrentCategoriesTable([]);
       const response = await getCategories(cityId, sourceId);
       const rawData = response.data?.data?.items;
 
       if (!rawData || Object.keys(rawData).length === 0) {
         setCategoryOptions([]);
         setCategoryOptionsTable([]);
-        setCurrentCategories([]);
         setCurrentCategoriesTable([]);
         setCategoryStack([]);
         setSelectedPath([]);
@@ -183,33 +217,43 @@ const RetailerDetailPage = () => {
       const treeTable = buildCategoryTreeTable(allValues);
       setCategoryOptions(tree);
       setCategoryOptionsTable(treeTable);
-      setCurrentCategories(tree);
       setCurrentCategoriesTable(treeTable);
-      setCategoryStack([tree]);
+      setCategoryStack([treeTable]);
       setSelectedPath([]);
     } catch (error) {
       console.error('Error fetching categories:', error);
+      setError('Ошибка при загрузке категорий.');
     } finally {
       setLoading(false);
     }
   };
 
   const fetchRetailerStats = async (cityId, sourceId) => {
+    if (!cityId || !sourceId) {
+      setError('Город или ритейлер не выбран.');
+      return;
+    }
     try {
       const response = await getSources(cityId);
       const retailer = response.data.data.items.find(item => item.id === sourceId);
       if (retailer) {
         setStats({
-          discount: `${retailer.sum_delta ? parseFloat(retailer.sum_delta).toFixed(1) : 0}%`,
+          discount: retailer.sum_delta ? `${parseFloat(retailer.sum_delta).toFixed(1)} %` : '0 %',
           totalSku: retailer.sum || 0,
-          medianPercentage: retailer.prices?.p110 ? `${parseFloat(retailer.prices.p110).toFixed(1)}%` : '0%',
-          weekDynamic: retailer.last_delta ? `${retailer.last_delta >= 0 ? '+' : ''}${parseFloat(retailer.last_delta).toFixed(1)}` : '-'
+          medianPercentage: retailer.low_delta ? `${parseFloat(retailer.low_delta).toFixed(1)} %` : '0 %',
+          weekDynamic: retailer.last_delta ? `${parseFloat(retailer.last_delta).toFixed(1)}` : '-',
         });
       } else {
-        console.warn('Retailer not found for ID:', sourceId);
+        setStats({
+          discount: '0 %',
+          totalSku: 0,
+          medianPercentage: '0 %',
+          weekDynamic: '-',
+        });
       }
     } catch (error) {
       console.error('Error fetching retailer stats:', error);
+      setError('Ошибка при загрузке статистики ритейлера.');
     }
   };
 
@@ -219,7 +263,7 @@ const RetailerDetailPage = () => {
       localStorage.setItem('user_data', JSON.stringify({
         ...userData,
         selected_retailer: selectedRetailer,
-        selected_category: selectedCategory || null
+        selected_category: selectedCategory || null,
       }));
     } catch {
       console.error('Error saving to localStorage');
@@ -240,7 +284,15 @@ const RetailerDetailPage = () => {
         {categories.map(cat => (
           <li key={cat.id}>
             <div
-              onClick={() => cat.hasChildren ? toggleOpen(cat.id) : onSelect(cat)}
+              onClick={() => {
+                if (cat.hasChildren) {
+                  toggleOpen(cat.id);
+                } else {
+                  onSelect(cat);
+                  setIsCategoryOpen(false);
+                  navigate(`/retailer/${retailerName}/category/${cat.id}`);
+                }
+              }}
               className={`cursor-pointer flex items-center space-x-1 hover:underline text-gray-800 dark:text-gray-100 ${selectedCategory?.id === cat.id ? 'font-bold' : ''}`}
             >
               {cat.hasChildren && (
@@ -263,10 +315,11 @@ const RetailerDetailPage = () => {
     const fetchData = async () => {
       try {
         setLoading(true);
+        setError(null);
         const citiesResponse = await getCities();
         const cityList = citiesResponse.data.data.items.map(city => ({
           id: city.id,
-          name: city.name
+          name: city.name,
         }));
 
         setCities(cityList);
@@ -278,29 +331,49 @@ const RetailerDetailPage = () => {
         setSelectedCity(defaultCity?.id || DEFAULT_CITY_ID);
 
         getRetailData();
-        if (retailerId) {
-          await fetchRetailerStats(defaultCity?.id || DEFAULT_CITY_ID, retailerId);
-          await fetchCategories(defaultCity?.id || DEFAULT_CITY_ID, retailerId);
+        // Ждем, пока retailerId будет установлен
+        if (retailerName && retailerName.includes('_')) {
+          const [id] = retailerName.split('_');
+          if (id) {
+            await fetchRetailerStats(defaultCity?.id || DEFAULT_CITY_ID, id);
+            await fetchCategories(defaultCity?.id || DEFAULT_CITY_ID, id);
+          } else {
+            setError('Некорректный идентификатор ритейлера.');
+          }
+        } else {
+          setError('Некорректный формат URL ритейлера.');
         }
       } catch (error) {
         console.error('Error loading initial data:', error);
+        setError('Ошибка при загрузке данных.');
+      } finally {
         setLoading(false);
       }
     };
 
     if (retailerName) {
       fetchData();
+    } else {
+      setError('Ритейлер не указан.');
+      setLoading(false);
     }
-  }, [retailerName, retailerId]);
+  }, [retailerName]);
 
   useClickAway(categoryRef, () => {
     setIsCategoryOpen(false);
   });
 
   const breadcrumbs = [
-    { name: 'Рейтинг ритейлеров', href: '/' },
-    { name: retailerDisplayName || localStorage.getItem('retailerName') || '', href: null }
+    { name: 'Рейтинг ритейлеров', href: '/', onClick: () => handleBreadcrumbClick(-1) },
+    { name: retailerDisplayName || localStorage.getItem('retailerName') || 'Ритейлер', href: null },
+    ...(selectedPath.map((cat, index) => ({
+      name: cat.name,
+      href: null,
+      onClick: () => handleBreadcrumbClick(index),
+    }))),
   ];
+
+  const isSearch = queryParams.get('search');
 
   return (
     <div className="min-h-screen bg-[#F8F8F8] dark:bg-[#012F3A] transition-colors duration-200">
@@ -310,7 +383,11 @@ const RetailerDetailPage = () => {
       />
       
       <div className="mx-8 px-4 py-4 bg-white dark:bg-[#014252] rounded-[6px] mb-18">
-        {/* Page Header */}
+        {error && (
+          <div className="mb-4 p-4 bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg">
+            {error}
+          </div>
+        )}
         <div className="mb-6 flex justify-between items-center bg-white dark:bg-[#014252]">
           <div>
             <div className="flex items-center">
@@ -322,20 +399,20 @@ const RetailerDetailPage = () => {
               </div>
               <div className="py-[5px] pl-[5px]">
                 <h1 className="text-3xl font-bold text-gray-900 dark:text-white">
-                  {retailerDisplayName}
+                  {retailerDisplayName || localStorage.getItem('retailerName') || 'Ритейлер'}
                 </h1>
               </div>
             </div>
             <nav className="flex items-center mt-2 space-x-2 text-sm text-gray-600 dark:text-gray-400 mb-6">
               {breadcrumbs.map((crumb, index) => (
                 <React.Fragment key={index}>
-                  {crumb.href ? (
-                    <Link
-                      to={crumb.href}
+                  {crumb.href || crumb.onClick ? (
+                    <button
+                      onClick={crumb.onClick || (() => navigate(crumb.href))}
                       className="hover:text-gray-900 dark:hover:text-white transition-colors"
                     >
                       {crumb.name}
-                    </Link>
+                    </button>
                   ) : (
                     <span className="text-gray-900 dark:text-white font-medium">
                       {crumb.name}
@@ -350,71 +427,74 @@ const RetailerDetailPage = () => {
           </div>
           <div className="flex flex-wrap items-start gap-4 relative z-10 my-auto">
             <SearchBar />
-            <div className="relative" ref={categoryRef}>
-              <div className="relative inline-block">
-                <button
-                  onClick={() => setIsCategoryOpen(prev => !prev)}
-                  className="pl-4 py-2 pr-10 border border-gray-300 h-[42px] dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-[#014252] transition-colors"
-                >
-                  {selectedCategory?.name || 'Категории'}
-                </button>
-                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-gray-700 dark:text-gray-300">
-                  <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
-                    <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/>
-                  </svg>
-                </div>
-              </div>
-              {isCategoryOpen && (
-                <div className="absolute left-0 mt-2 w-auto min-w-[200px] max-h-[300px] overflow-y-auto bg-white dark:bg-[#014252] border border-gray-300 dark:border-slate-600 rounded-lg shadow-lg p-3 z-20">
-                  <h2 className="text-sm font-medium mb-2 text-gray-700 dark:text-white">
-                    Выберите категорию
-                  </h2>
-                  {categoryOptions.length > 0 ? (
-                    <CategoryTree
-                      categories={categoryOptions}
-                      onSelect={(category) => {
-                        setSelectedCategory(category);
-                        saveToLocalStore(selectedRetailer, category.id);
-                        setIsCategoryOpen(false);
-                        if (!category.hasChildren) {
-                          navigate(`/retailer/${retailerName}/category/${category.id}`);
-                        } else {
-                          handleCategoryClick(category);
-                        }
-                      }}
-                    />
-                  ) : (
-                    <p className="text-gray-500 dark:text-gray-400 text-sm">Категории не найдены</p>
+            {!isSearch && (
+              <>
+                <div className="relative" ref={categoryRef}>
+                  <div className="relative inline-block">
+                    <button
+                      onClick={() => setIsCategoryOpen(prev => !prev)}
+                      className="pl-4 py-2 pr-10 border border-gray-300 h-[42px] dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-[#014252] transition-colors"
+                    >
+                      {selectedCategory?.name || 'Категории'}
+                    </button>
+                    <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-gray-700 dark:text-gray-300">
+                      <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+                        <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/>
+                      </svg>
+                    </div>
+                  </div>
+                  {isCategoryOpen && (
+                    <div className="absolute left-0 mt-2 w-auto min-w-[200px] max-h-[300px] overflow-y-auto bg-white dark:bg-[#014252] border border-gray-300 dark:border-slate-600 rounded-lg shadow-lg p-3 z-20">
+                      <h2 className="text-sm font-medium mb-2 text-gray-700 dark:text-white">
+                        Выберите категорию
+                      </h2>
+                      {categoryOptions.length > 0 ? (
+                        <CategoryTree
+                          categories={categoryOptions}
+                          onSelect={(category) => {
+                            setSelectedCategory(category);
+                            saveToLocalStore(selectedRetailer, category.id);
+                            setIsCategoryOpen(false);
+                            if (!category.hasChildren) {
+                              navigate(`/retailer/${retailerName}/category/${category.id}`);
+                            } else {
+                              handleCategoryClick(category);
+                            }
+                          }}
+                        />
+                      ) : (
+                        <p className="text-gray-500 dark:text-gray-400 text-sm">Категории не найдены</p>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
-            <div className="relative inline-block">
-              <select
-                value={selectedCity || ''}
-                onChange={(e) => setSelectedCityTest({ id: e.target.value, name: cities.find(city => city.id === e.target.value)?.name })}
-                className="px-4 py-2 h-[42px] border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent appearance-none transition-colors duration-200"
-              >
-                {cities.length === 0 ? (
-                  <option value="">Города не найдены</option>
-                ) : (
-                  cities.map((city) => (
-                    <option key={city.id} value={city.id}>
-                      {city.name}
-                    </option>
-                  ))
-                )}
-              </select>
-              <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-gray-700 dark:text-gray-300">
-                <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
-                  <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/>
-                </svg>
-              </div>
-            </div>
+                <div className="relative inline-block">
+                  <select
+                    value={selectedCity || ''}
+                    onChange={(e) => setSelectedCityTest({ id: e.target.value, name: cities.find(city => city.id === e.target.value)?.name })}
+                    className="px-4 py-2 h-[42px] border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent appearance-none transition-colors duration-200"
+                  >
+                    {cities.length === 0 ? (
+                      <option value="">Города не найдены</option>
+                    ) : (
+                      cities.map((city) => (
+                        <option key={city.id} value={city.id}>
+                          {city.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-gray-700 dark:text-gray-300">
+                    <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+                      <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/>
+                    </svg>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Карточки статистики */}
         <div className="flex items-center justify-start gap-[20px] pb-[30px]">
           <StatCard type="discount" value={stats.discount} label="Среднее отклонение" />
           <StatCard type="sku" value={stats.totalSku} label="Общее SKU" />
@@ -448,6 +528,10 @@ const RetailerDetailPage = () => {
           <div className="flex items-center justify-center min-h-[200px] text-center text-gray-600 dark:text-gray-400">
             Загрузка...
           </div>
+        ) : error ? (
+          <div className="flex items-center justify-center min-h-[200px] text-center text-red-600 dark:text-red-400 bg-red-100 dark:bg-red-900/30 p-4 rounded-lg">
+            {error}
+          </div>
         ) : currentCategoriesTable.length === 0 ? (
           <div className="flex items-center justify-center min-h-[200px] text-center text-gray-600 dark:text-gray-400">
             Категории не найдены
@@ -456,41 +540,24 @@ const RetailerDetailPage = () => {
           <CategoryTable
             categories={currentCategoriesTable}
             onRowClick={handleCategoryClick}
-            title="Динамика медиан"
+            title="Категории"
           />
         )}
-      </div>
 
-      <footer className="py-8 mx-8 bg-[#F8F8F8] dark:bg-[#012F3A]">
-        <Link to="/" className="flex items-center space-x-2 pb-6">
-          <div className="w-[30px] h-[30px] flex items-center justify-center">
-            {isDark ? (
-              <img src={LogoImgWhite} alt="White logo image" />
-            ) : (
-              <img src={LogoImg} alt="Default logo image" />
-            )}
+        <footer className="mt-16 py-8 border-t border-gray-200 dark:border-slate-700">
+          <div className="flex items-center justify-between">
+            <div className="text-sm text-gray-500 dark:text-gray-400">ООО «ДАТА КОМПАС»</div>
+            <div className="flex space-x-6 text-sm text-gray-500 dark:text-gray-400">
+              <a href="#" className="hover:text-gray-900 dark:hover:text-white transition-colors">
+                Политика конфиденциальности
+              </a>
+              <a href="#" className="hover:text-gray-900 dark:hover:text-white transition-colors">
+                Соглашение
+              </a>
+            </div>
           </div>
-          <div className="flex flex-col">
-            {isDark ? (
-              <img src={LogoWhite} alt="Price monitoring logo" />
-            ) : (
-              <img src={Logo} alt="Price monitoring logo" />
-            )}
-            <span className="text-xs text-gray-500 dark:text-gray-400">Мониторинг цен</span>
-          </div>
-        </Link>
-        <div className="text-sm text-gray-500 dark:text-gray-400 pb-2">
-          ООО «ДАТА КОМПАС»
-        </div>
-        <div className="flex space-x-6 text-sm text-gray-500 dark:text-gray-400">
-          <a href="#" className="hover:text-gray-900 dark:hover:text-white transition-colors">
-            Политика конфиденциальности
-          </a>
-          <a href="#" className="hover:text-gray-900 dark:hover:text-white transition-colors">
-            Соглашение
-          </a>
-        </div>
-      </footer>
+        </footer>
+      </div>
     </div>
   );
 };
