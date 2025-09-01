@@ -1,85 +1,63 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { useSearch } from '../contexts/SearchContext';
-import { useNavigate, useLocation } from 'react-router-dom';
+import axios from 'axios';
+
+const API_BASE_URL = 'https://pricescheck.ru/api/v1';
+const API_TOKEN = 'ETNRKX7hh0Sl';
 
 export const SearchBar = () => {
-  const [searchValue, setSearchValue] = useState('');
-  const { setSearchResults } = useSearch();
+  const [searchTerm, setSearchTerm] = useState('');
   const navigate = useNavigate();
   const location = useLocation();
-  const [retailerName, setRetailerName] = useState('');
+  const { setSearchResults } = useSearch();
 
-  useEffect(() => {
-    const queryParams = new URLSearchParams(location.search);
-    const searchQuery = queryParams.get('search') || '';
-    setSearchValue(searchQuery);
-
-    // Load retailer name from localStorage
-    const storedRetailerName = localStorage.getItem('retailerName') || 'Ритейлер';
-    setRetailerName(storedRetailerName);
-
-    // Reset search when navigating to the home page
-    if (location.pathname === '/') {
-      setSearchValue('');
-      setSearchResults([]);
-      if (queryParams.has('search')) {
-        queryParams.delete('search');
-        navigate(location.pathname + (queryParams.toString() ? `?${queryParams.toString()}` : ''), { replace: true });
-      }
-    }
-  }, [location, navigate, setSearchResults]);
-
-  const loadFromLocalStore = () => {
-    return JSON.parse(localStorage.getItem('user_data')) || {
-      selected_city: '89724176-7911-4116-b035-fb79aafaa41f',
-      selected_retailer: null,
-      selected_category: null,
-    };
-  };
-
-  const handleSearch = async () => {
-    const userData = loadFromLocalStore();
-    const query = searchValue.trim();
-    const params = new URLSearchParams();
-
-    if (!query) {
-      setSearchResults([]);
-      navigate(`/retailer/${userData.selected_retailer || 'null'}/category/null`);
-      return;
-    }
-
-    if (query) params.append('search', query);
-    if (userData.selected_city) params.append('filter_city', userData.selected_city);
-    if (userData.selected_retailer) params.append('filter_source', userData.selected_retailer);
+  const handleSearch = async (e) => {
+    e.preventDefault();
+    if (!searchTerm.trim()) return;
 
     try {
-      const response = await fetch(
-        `${process.env.REACT_APP_API_BASE_URL}/products/list?token=${process.env.REACT_APP_API_TOKEN}&${params.toString()}`
-      );
-      const data = await response.json();
-      setSearchResults(data?.data?.items || []);
-      navigate(`/retailer/${userData.selected_retailer || 'null'}/category/null?search=${encodeURIComponent(query)}`);
+      const userData = JSON.parse(localStorage.getItem('user_data')) || {};
+      const cityId = userData.selected_city || '89724176-7911-4116-b035-fb79aafaa41f';
+
+      const response = await axios.get(`${API_BASE_URL}/products/list`, {
+        params: {
+          token: API_TOKEN,
+          s: searchTerm,
+          filter_city: cityId,
+        },
+      });
+
+      if (response.data?.data?.items) {
+        setSearchResults(response.data.data.items);
+        const queryParams = new URLSearchParams(location.search);
+        queryParams.set('search', searchTerm);
+        navigate(`${location.pathname}?${queryParams.toString()}`, { replace: true });
+      } else {
+        setSearchResults([]);
+      }
     } catch (error) {
-      console.error('Search error:', error);
+      console.error('Ошибка поиска:', error);
       setSearchResults([]);
     }
   };
 
   return (
-    <div className="relative w-64">
+    <form onSubmit={handleSearch} className="relative">
       <input
         type="text"
-        placeholder="Поиск"
-        value={searchValue}
-        onChange={(e) => setSearchValue(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-        className="pl-4 pr-10 py-2 border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-[#80A1A9] text-black dark:text-black placeholder-black dark:placeholder-black focus:ring-2 focus:ring-blue-500 focus:border-transparent w-full transition-colors duration-200"
+        value={searchTerm}
+        onChange={(e) => setSearchTerm(e.target.value)}
+        placeholder="Поиск товаров..."
+        className="pl-4 pr-10 py-2 h-[42px] border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors duration-200"
       />
-      <Search
-        className="absolute right-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400 cursor-pointer hover:text-blue-500 dark:hover:text-blue-400 transition-colors"
-        onClick={handleSearch}
-      />
-    </div>
+      <button
+        type="submit"
+        className="absolute right-2 top-1/2 transform -translate-y-1/2 text-gray-500 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
+      >
+        <Search className="h-5 w-5" />
+      </button>
+    </form>
   );
 };

@@ -107,7 +107,7 @@ const CategoryDetailPage = () => {
       }));
   }, []);
 
-  const buildCategoryTreeTable = useMemo(() => (flatList, parentId = null) => {
+    const buildCategoryTreeTable = (flatList, parentId = null) => {
     return flatList
       .filter(cat => (cat.pid || null) === parentId)
       .map(cat => ({
@@ -116,14 +116,14 @@ const CategoryDetailPage = () => {
         discount: cat.sum_delta ? `${parseFloat(cat.sum_delta).toFixed(1)} %` : '0 %',
         weekDynamic: cat.last_delta ? `${parseFloat(cat.last_delta).toFixed(1)}` : '-',
         totalSku: cat.sum || 0,
-        medianPercentage: cat.prices?.low_delta ? `${parseFloat(cat.prices.low_delta).toFixed(1)} %` : '0 %',
+        medianPercentage: cat.prices?.p110 ? `${parseFloat(cat.prices.p110).toFixed(1)} %` : '0 %',
         medianData: [
           cat.prices?.p160 || 0,
           cat.prices?.p150 || 0,
           cat.prices?.p140 || 0,
           cat.prices?.p130 || 0,
           cat.prices?.p120 || 0,
-          cat.prices?.low_delta || 0,
+          cat.prices?.p110 || 0,
           cat.prices?.p0 || 0,
           cat.prices?.p210 || 0,
           cat.prices?.p220 || 0,
@@ -138,7 +138,7 @@ const CategoryDetailPage = () => {
           cat.prices?.p140_k || 0,
           cat.prices?.p130_k || 0,
           cat.prices?.p120_k || 0,
-          cat.prices?.low_delta_k || 0,
+          cat.prices?.p110_k || 0,
           cat.prices?.p0_k || 0,
           cat.prices?.p210_k || 0,
           cat.prices?.p220_k || 0,
@@ -149,7 +149,7 @@ const CategoryDetailPage = () => {
         ],
         children: buildCategoryTreeTable(flatList, cat.id),
       }));
-  }, []);
+  };
 
   const findCategoryPath = (flatList, targetId, path = []) => {
     for (const cat of flatList) {
