@@ -23,7 +23,7 @@ export const getCategories = (cityId, sourceId) =>
   });
 
 // Получение списка товаров
-export const getProducts = (cityId, sourceId, categoryId) =>
+export const getProducts = (cityId, sourceId, categoryId, page, limit) =>
   api.get('/products/list', {
-    params: { city_id: cityId, source_id: sourceId, category_id: categoryId, token: process.env.REACT_APP_API_TOKEN },
+    params: { city_id: cityId, source_id: sourceId, category_id: categoryId, token: process.env.REACT_APP_API_TOKEN},
   });
