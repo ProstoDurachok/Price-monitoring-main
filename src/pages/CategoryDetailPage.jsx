@@ -321,6 +321,7 @@ const CategoryDetailPage = () => {
     };
 
     const fetchProducts = async (page) => {
+        console.log(`Fetching products for page: ${page}`);
         if (childCategories.length > 0) return;
         setIsLoading(true);
         setError(null);
@@ -337,14 +338,20 @@ const CategoryDetailPage = () => {
                 queryParams.get("city") || selectedCity,
                 queryParams.get("source") || retailerId,
                 categorySlug !== "0" ? categorySlug : undefined,
-                page,
-                10,
+                page - 1,
+                10
             );
 
             if (response.data?.data?.items) {
+                console.log(
+                    `Received items length: ${response.data.data.items.length}`
+                );
+                console.log(
+                    `Total count from API: ${response.data.data.count}`
+                );
                 setProducts(response.data.data.items);
                 setTotalPages(
-                    Math.ceil(response.data.data.count / itemsPerPage)
+                    Math.ceil(response.data.data.items.length / itemsPerPage)
                 );
                 setInitialFetchDone(true);
             } else {
@@ -535,7 +542,7 @@ const CategoryDetailPage = () => {
             });
         } else {
             setSelectedPath((prev) => [...prev, category]);
-            setCurrentPage(1)
+            setCurrentPage(1);
             navigate(`/retailer/${retailerName}/category/${category.id}`);
         }
     };
