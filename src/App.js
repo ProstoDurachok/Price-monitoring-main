@@ -6,6 +6,7 @@ import { SearchProvider } from "./contexts/SearchContext.js";
 import HomePage from "./pages/HomePage";
 import RetailerDetailPage from "./pages/RetailerDetailPage";
 import CategoryDetailPage from "./pages/CategoryDetailPage";
+import SearchPage from "./pages/SearchPage";
 
 function App() {
   return (
@@ -18,6 +19,7 @@ function App() {
               <Route path="/retailer/:retailerName" element={<RetailerDetailPage />} />
               <Route path="/retailer/:retailerName/category/:categorySlug" element={<CategoryDetailPage />} />
               <Route path="category/:categorySlug" element={<CategoryDetailPage />} />
+              <Route path="/search" element={<SearchPage />} /> 
             </Routes>
           </BrowserRouter>
         </div>
