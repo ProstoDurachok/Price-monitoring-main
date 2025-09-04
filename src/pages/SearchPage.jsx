@@ -10,12 +10,12 @@ const SearchPage = () => {
   const { searchResults } = useSearch();
   const location = useLocation();
   const queryParams = new URLSearchParams(location.search);
-  const query = queryParams.get("search");
+  const query = queryParams.get("search") || "";
 
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
-  const totalPages = Math.ceil(searchResults.length / itemsPerPage);
+  const totalPages = Math.ceil((searchResults || []).length / itemsPerPage);
 
   return (
     <div className="min-h-screen bg-[#F8F8F8] dark:bg-[#012F3A] transition-colors duration-200">
@@ -28,7 +28,7 @@ const SearchPage = () => {
           <SearchBar />
         </div>
 
-        {searchResults.length === 0 ? (
+        {(searchResults || []).length === 0 ? (
           <div className="flex items-center justify-center min-h-[200px] text-center text-gray-600 dark:text-gray-400">
             Товары не найдены
           </div>
@@ -39,6 +39,10 @@ const SearchPage = () => {
                 (currentPage - 1) * itemsPerPage,
                 currentPage * itemsPerPage
               )}
+              currentPage={currentPage}
+              onRowClick={(raw, name, median) => {
+                console.log('Row clicked:', { raw, name, median }); // Замените на нужную логику
+              }}
             />
             <Pagination
               currentPage={currentPage}

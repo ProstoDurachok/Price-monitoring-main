@@ -5,7 +5,7 @@ import { useSearch } from '../contexts/SearchContext';
 import axios from 'axios';
 
 const API_BASE_URL = 'https://pricescheck.ru/api/v1';
-const API_TOKEN = 'ETNRKX7hh0Sl';
+const API_TOKEN = 'l69zhSkK974C';
 
 export const SearchBar = () => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -13,7 +13,7 @@ export const SearchBar = () => {
   const location = useLocation();
   const { setSearchResults } = useSearch();
 
-  const handleSearch = async (e) => {
+  const handleSearch = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!searchTerm.trim()) return;
 
@@ -26,11 +26,23 @@ export const SearchBar = () => {
           token: API_TOKEN,
           s: searchTerm,
           filter_city: cityId,
+          filter_grass: 'on', // Фильтр по бренду Grass, если требуется
         },
       });
 
-      if (response.data?.data?.items) {
-        setSearchResults(response.data.data.items);
+      if (response.data?.code === 200 && response.data?.data?.items) {
+        // Преобразуем данные API в ожидаемый формат
+        const products = response.data.data.items.map((item: any) => ({
+          id: item.id || `product-${Math.random()}`, // Уникальный ID, если отсутствует
+          name: item.name || 'Без названия',
+          brand: item.brand || { name: '–' },
+          mid_delta: item.mid_delta || '0.00',
+          children: item.children || { items: [] },
+          concentration: item.children?.items?.length > 0 
+            ? (parseFloat(item.mid_delta || '0') > parseFloat(item.children.items[0].current || '0') ? 'left' : 'right') 
+            : 'left',
+        }));
+        setSearchResults(products);
         const queryParams = new URLSearchParams(location.search);
         queryParams.set('search', searchTerm);
         navigate(`${location.pathname}?${queryParams.toString()}`, { replace: true });

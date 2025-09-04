@@ -7,12 +7,12 @@ const ProductTable = ({ products, onRowClick, currentPage }) => {
   const itemsPerPage = 10;
 
   const parsePrice = (value) => {
-    const num = parseFloat(value);
+    const num = parseFloat(String(value || '0'));
     return isNaN(num) ? 0 : num;
   };
 
   const analyzeChildrenPrices = (children, median) => {
-    if (!children || !children.items || children.items.length === 0) {
+    if (!children || !children.items || !Array.isArray(children.items) || children.items.length === 0) {
       return { minPrice: median, maxPrice: median, deviation: 0, count: 0, networks: [], raw: [] };
     }
 
@@ -25,18 +25,18 @@ const ProductTable = ({ products, onRowClick, currentPage }) => {
           raw: child,
         };
       })
-      .filter((p) => p.price > 0); // Исключаем нулевые цены
+      .filter((p) => p.price > 0);
 
     const minPrice = prices.length ? Math.min(...prices.map((p) => p.price)) : median;
     const maxPrice = prices.length ? Math.max(...prices.map((p) => p.price)) : median;
     const deviation = prices.length
       ? (prices.reduce((acc, p) => acc + (p.price - median), 0) / prices.length).toFixed(2)
-      : 0;
+      : '0.00';
 
     return {
       minPrice,
       maxPrice,
-      deviation,
+      deviation: parseFloat(deviation),
       count: prices.length,
       networks: prices,
       raw: children.items,
@@ -67,7 +67,7 @@ const ProductTable = ({ products, onRowClick, currentPage }) => {
     }
   };
 
-  const sortedProducts = [...products].sort((a, b) => {
+  const sortedProducts = [...(products || [])].sort((a, b) => {
     if (!sortField) return 0;
 
     const aValue = getSortValue(a);
@@ -151,7 +151,7 @@ const ProductTable = ({ products, onRowClick, currentPage }) => {
               );
 
               const rangeDiff = maxPrice - minPrice || 1;
-              const medianPercent = 50; // Медиана на 50%
+              const medianPercent = 50;
               const scaleFactor = rangeDiff / 100;
               const minPercent = ((minPrice - (median - 50 * scaleFactor)) / rangeDiff) * 100;
               const maxPercent = ((maxPrice - (median - 50 * scaleFactor)) / rangeDiff) * 100;
@@ -168,7 +168,7 @@ const ProductTable = ({ products, onRowClick, currentPage }) => {
                   </td>
                   <td className="px-6 py-4 max-w-[300px]">
                     <div className="text-sm font-medium text-gray-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors whitespace-normal break-words line-clamp-2">
-                      {product.name}
+                      {product.name || '–'}
                     </div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-center">

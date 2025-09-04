@@ -1,28 +1,26 @@
-import React, { useState, useEffect, useRef } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
-import { useClickAway } from "react-use";
-import Header from "../components/Header";
-import RetailerCard from "../components/RetailerCard";
-import { getCities, getSources, getCategories } from "../api/api";
-import LogoImg from "../assets/logoImg.svg";
-import LogoImgWhite from "../assets/logoImgWhite.svg";
-import Logo from "../assets/logo.svg";
-import LogoWhite from "../assets/logoWhite.svg";
-import { useTheme } from "../contexts/ThemeContext";
-import { SearchBar } from "../components/SearchBar.tsx";
+import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { useClickAway } from 'react-use';
+import Header from '../components/Header';
+import RetailerCard from '../components/RetailerCard';
+import { SearchBar } from '../components/SearchBar.tsx';
+import { getCities, getSources, getCategories } from '../api/api';
+import LogoImg from '../assets/logoImg.svg';
+import LogoImgWhite from '../assets/logoImgWhite.svg';
+import Logo from '../assets/logo.svg';
+import LogoWhite from '../assets/logoWhite.svg';
+import { useTheme } from '../contexts/ThemeContext';
+import { useSearch } from '../contexts/SearchContext';
 
 const sanitizeText = (text) => {
-  if (!text) return "";
-  return text
-    .replace(/&nbsp;|\u00A0|\s+/g, " ")
-    .replace(/\.+/g, "")
-    .trim();
+  if (!text) return '';
+  return text.replace(/&nbsp;|\u00A0|\s+/g, ' ').replace(/\.+/g, '').trim();
 };
 
 const buildCategoryTree = (flatList, parentId = null) => {
   return flatList
-    .filter((cat) => (cat.pid || null) === parentId)
-    .map((cat) => ({
+    .filter(cat => (cat.pid || null) === parentId)
+    .map(cat => ({
       id: cat.id,
       name: sanitizeText(cat.children_titles || cat.name),
       hasChildren: cat.has_children === true,
@@ -34,21 +32,21 @@ const CategoryTree = ({ categories, onSelect }) => {
   const [openIds, setOpenIds] = useState([]);
 
   const toggleOpen = (id) => {
-    setOpenIds((prev) =>
-      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
+    setOpenIds(prev =>
+      prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]
     );
   };
 
   return (
     <ul className="pl-2 text-sm space-y-1">
-      {categories.map((cat) => (
+      {categories.map(cat => (
         <li key={cat.id}>
           <div
             onClick={() => (cat.hasChildren ? toggleOpen(cat.id) : onSelect(cat))}
             className="cursor-pointer flex items-center space-x-1 hover:underline text-gray-800 dark:text-gray-100"
           >
             {cat.hasChildren && (
-              <span className="text-xs">{openIds.includes(cat.id) ? "▼" : "▶"}</span>
+              <span className="text-xs">{openIds.includes(cat.id) ? '▼' : '▶'}</span>
             )}
             <span>{cat.name}</span>
           </div>
@@ -63,13 +61,11 @@ const CategoryTree = ({ categories, onSelect }) => {
 
 const HomePage = () => {
   const { isDark } = useTheme();
+  const { setSearchResults } = useSearch();
   const navigate = useNavigate();
   const location = useLocation();
-
   const [selectedCity, setSelectedCity] = useState(null);
-  const [selectedRetailer, setSelectedRetailer] = useState(
-    localStorage.getItem("selected_retailer") || null
-  );
+  const [selectedRetailer, setSelectedRetailer] = useState(null);
   const [cities, setCities] = useState([]);
   const [retailers, setRetailers] = useState([]);
   const [categoryOptions, setCategoryOptions] = useState([]);
@@ -83,62 +79,43 @@ const HomePage = () => {
   useClickAway(categoryRef, () => setIsCategoryOpen(false));
   useClickAway(cityRef, () => setIsCityOpen(false));
 
-  // Блокируем скролл, когда открыт список городов
   useEffect(() => {
-    document.body.style.overflow = isCityOpen ? "hidden" : "auto";
+    document.body.style.overflow = isCityOpen ? 'hidden' : 'auto';
     return () => {
-      document.body.style.overflow = "auto";
+      document.body.style.overflow = 'auto';
     };
   }, [isCityOpen]);
-
-  // ⛳️ ГЛАВНОЕ: если на главной появился ?search=..., уходим на /search с теми же параметрами
-  useEffect(() => {
-    if (location.pathname === "/") {
-      const params = new URLSearchParams(location.search);
-      const q = params.get("search");
-      if (q && q.trim().length > 0) {
-        navigate(`/search?${params.toString()}`, { replace: true });
-      }
-    }
-  }, [location.pathname, location.search, navigate]);
 
   const fetchRetailersByCity = async (cityId) => {
     try {
       setLoading(true);
       const response = await getSources(cityId);
-      const mappedRetailers =
-        response?.data?.data?.items?.map((item) => ({
-          id: item.id,
-          name: item.name,
-          image: item.image,
-          totalSku: item.sum,
-          deviation: item.sum_delta ? parseFloat(item.sum_delta).toFixed(1) : 0,
-          dynamic: item.last_delta ? parseFloat(item.last_delta).toFixed(1) : "-",
-          productsLink: item.products_link,
-        })) || [];
+      const mappedRetailers = (response?.data?.data?.items || []).map(item => ({
+        id: item.id || `retailer-${Math.random()}`,
+        name: item.name || 'Без названия',
+        image: item.image || '',
+        totalSku: item.sum || 0,
+        deviation: item.sum_delta ? parseFloat(item.sum_delta).toFixed(1) : '0.0',
+        dynamic: item.last_delta ? parseFloat(item.last_delta).toFixed(1) : '-',
+        productsLink: item.products_link || '',
+      }));
 
       setRetailers(mappedRetailers);
 
-      // Выбираем первого по умолчанию, если ничего не выбрано
-      const storedRetailer = localStorage.getItem("selected_retailer");
-      const currentRetailerId = storedRetailer || selectedRetailer;
-
       if (mappedRetailers.length > 0) {
-        let effectiveRetailerId = currentRetailerId;
-
-        if (!effectiveRetailerId) {
-          effectiveRetailerId = String(mappedRetailers[0].id);
-          setSelectedRetailer(effectiveRetailerId);
-          localStorage.setItem("selected_retailer", effectiveRetailerId);
-          localStorage.setItem("retailerName", mappedRetailers[0].name);
-        }
-
-        await fetchCategories(cityId, effectiveRetailerId);
+        const savedRetailerId = localStorage.getItem('selected_retailer');
+        const defaultRetailer = mappedRetailers.find(r => r.id === savedRetailerId) || mappedRetailers[0];
+        setSelectedRetailer(defaultRetailer.id);
+        localStorage.setItem('selected_retailer', defaultRetailer.id);
+        localStorage.setItem('retailerName', defaultRetailer.name);
+        saveToLocalStore(cityId, defaultRetailer.id);
+        await fetchCategories(cityId, defaultRetailer.id);
       } else {
         setCategoryOptions([]);
       }
     } catch (error) {
-      console.error("Error fetching retailers:", error);
+      console.error('Error fetching retailers:', error);
+      setRetailers([]);
     } finally {
       setLoading(false);
     }
@@ -147,30 +124,25 @@ const HomePage = () => {
   const fetchCategories = async (cityId, sourceId) => {
     try {
       const response = await getCategories(cityId, sourceId);
-      const rawData = response?.data?.data?.items;
-
-      if (!rawData) {
-        setCategoryOptions([]);
-        return;
-      }
-
+      const rawData = response?.data?.data?.items || {};
       const allValues = Object.values(rawData);
       const tree = buildCategoryTree(allValues);
       setCategoryOptions(tree);
     } catch (error) {
-      console.error("Error fetching categories:", error);
+      console.error('Error fetching categories:', error);
+      setCategoryOptions([]);
     }
   };
 
   const saveToLocalStore = (cityId, retailerId) => {
     try {
-      const userData = JSON.parse(localStorage.getItem("user_data")) || {
+      const userData = JSON.parse(localStorage.getItem('user_data')) || {
         selected_city: null,
         selected_retailer: null,
         selected_category: null,
       };
       localStorage.setItem(
-        "user_data",
+        'user_data',
         JSON.stringify({
           ...userData,
           selected_city: cityId || null,
@@ -178,106 +150,92 @@ const HomePage = () => {
         })
       );
     } catch (error) {
-      console.error("Error saving to localStorage:", error);
+      console.error('Error saving to localStorage:', error);
     }
   };
 
   const setSelectedCityAndReload = (city) => {
-    const cityId = city.id;
-    setSelectedCity(cityId);
+    setSelectedCity(city.id);
     setIsCityOpen(false);
-    saveToLocalStore(cityId, selectedRetailer);
-    fetchRetailersByCity(cityId);
+    saveToLocalStore(city.id, selectedRetailer);
+    fetchRetailersByCity(city.id);
   };
 
-  // Инициализация данных
   useEffect(() => {
     const init = async () => {
       try {
         setLoading(true);
         const citiesResponse = await getCities();
-        const cityList =
-          citiesResponse?.data?.data?.items?.map((city) => ({
-            id: city.id,
-            name: city.name,
-          })) || [];
+        const cityList = (citiesResponse?.data?.data?.items || []).map(city => ({
+          id: city.id || `city-${Math.random()}`,
+          name: city.name || 'Без названия',
+        }));
 
         setCities(cityList);
 
-        const userData = JSON.parse(localStorage.getItem("user_data")) || {};
+        const userData = JSON.parse(localStorage.getItem('user_data')) || {};
         const savedCityId = userData.selected_city;
         const savedRetailerId = userData.selected_retailer;
 
         const defaultCity =
-          cityList.find((c) => c.id === savedCityId) ||
-          cityList.find((c) => (c.name || "").toLowerCase() === "москва") ||
+          cityList.find(city => city.id === savedCityId) ||
+          cityList.find(city => city.name.toLowerCase() === 'москва') ||
           cityList[0];
 
         if (defaultCity) {
           setSelectedCity(defaultCity.id);
-          // сохраняем, чтобы SearchBar видел актуальный город
-          saveToLocalStore(defaultCity.id, savedRetailerId || selectedRetailer);
+          setSelectedRetailer(savedRetailerId || null);
+          saveToLocalStore(defaultCity.id, savedRetailerId);
           await fetchRetailersByCity(defaultCity.id);
         } else {
-          console.error("No default city found");
+          console.error('No default city found');
+          setRetailers([]);
         }
-      } catch (err) {
-        console.error("Error loading initial data:", err);
+
+        // Сбрасываем результаты поиска при загрузке главной страницы
+        setSearchResults([]);
+        const queryParams = new URLSearchParams(location.search);
+        if (queryParams.has('search')) {
+          navigate('/search', { replace: true });
+        }
+      } catch (error) {
+        console.error('Error loading initial data:', error);
+        setRetailers([]);
       } finally {
         setLoading(false);
       }
     };
 
     init();
-    // НЕ сбрасываем `search` и контекст поиска!
-  }, []); // однократно
-
-  // Синхронизация локалки
-  useEffect(() => {
-    if (selectedCity && selectedRetailer) {
-      saveToLocalStore(selectedCity, selectedRetailer);
-    }
-  }, [selectedCity, selectedRetailer]);
-
-  // Восстановить выбранного ритейлера из localStorage на маунт
-  useEffect(() => {
-    const stored = localStorage.getItem("selected_retailer");
-    if (stored) setSelectedRetailer(stored);
-  }, []);
+  }, [navigate, setSearchResults, location.search]);
 
   const handleRetailerClick = (retailer) => {
     try {
-      const idStr = String(retailer.id);
-      setSelectedRetailer(idStr);
-      localStorage.setItem("selected_retailer", idStr);
-      saveToLocalStore(selectedCity, idStr);
-      localStorage.setItem("retailerName", retailer.name);
-      navigate(`/retailer/${retailer.id}_${retailer.name}`);
+      const retailerId = String(retailer.id);
+      setSelectedRetailer(retailerId);
+      localStorage.setItem('selected_retailer', retailerId);
+      localStorage.setItem('retailerName', retailer.name);
+      saveToLocalStore(selectedCity, retailerId);
+      navigate(`/retailer/${retailerId}_${retailer.name}`);
     } catch (error) {
-      console.error("Error navigating to retailer:", error);
+      console.error('Error navigating to retailer:', error);
     }
   };
 
   return (
     <div className="min-h-screen bg-[#F8F8F8] dark:bg-[#012F3A] transition-colors duration-200">
       <Header selectedRetailer={selectedRetailer} />
-
       <div className="mx-8 px-4 py-4 bg-white dark:bg-[#014252] rounded-[6px] mb-18">
         <div className="mb-8 flex justify-between items-center bg-white dark:bg-[#014252]">
-          <h1 className="text-3xl font-bold text-gray-900 dark:bg-[#014252] dark:text-white mb-2">
+          <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">
             Рейтинг ритейлеров
           </h1>
-
           <div className="flex flex-wrap items-start gap-4 relative z-10 my-auto">
-            {/* Поле поиска: добавляет ?search=... к текущему пути. 
-                На этой странице эффект выше делает redirect на /search */}
             <SearchBar />
-
-            {/* Категории */}
             <div className="relative" ref={categoryRef}>
               <div className="relative inline-block">
                 <button
-                  onClick={() => setIsCategoryOpen((prev) => !prev)}
+                  onClick={() => setIsCategoryOpen(prev => !prev)}
                   className="pl-4 py-2 pr-10 border border-gray-300 h-[42px] dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-[#014252] transition-colors"
                 >
                   Категории
@@ -288,7 +246,6 @@ const HomePage = () => {
                   </svg>
                 </div>
               </div>
-
               {isCategoryOpen && (
                 <div className="absolute left-0 mt-2 w-auto min-w-[200px] max-h-[300px] overflow-y-auto bg-white dark:bg-[#014252] border border-gray-300 dark:border-slate-600 rounded-lg shadow-lg p-3 z-20">
                   <h2 className="text-sm font-medium mb-2 text-gray-700 dark:text-white">Выберите категорию</h2>
@@ -297,9 +254,10 @@ const HomePage = () => {
                       categories={categoryOptions}
                       onSelect={(category) => {
                         setIsCategoryOpen(false);
-                        const retailerName = localStorage.getItem("retailerName") || "retailer";
-                        if (!selectedRetailer) return;
-                        navigate(`/retailer/${selectedRetailer}_${retailerName}/category/${category.id}`);
+                        const retailerName = localStorage.getItem('retailerName') || 'retailer';
+                        if (selectedRetailer) {
+                          navigate(`/retailer/${selectedRetailer}_${retailerName}/category/${category.id}`);
+                        }
                       }}
                     />
                   ) : (
@@ -308,15 +266,13 @@ const HomePage = () => {
                 </div>
               )}
             </div>
-
-            {/* Города */}
             <div className="relative" ref={cityRef}>
               <div className="relative inline-block">
                 <button
-                  onClick={() => setIsCityOpen((prev) => !prev)}
+                  onClick={() => setIsCityOpen(prev => !prev)}
                   className="pl-4 py-2 pr-10 border border-gray-300 h-[42px] dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-[#014252] transition-colors"
                 >
-                  {cities.find((city) => city.id === selectedCity)?.name || "Выберите город"}
+                  {cities.find(city => city.id === selectedCity)?.name || 'Выберите город'}
                 </button>
                 <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-gray-700 dark:text-gray-300">
                   <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
@@ -324,19 +280,16 @@ const HomePage = () => {
                   </svg>
                 </div>
               </div>
-
               {isCityOpen && (
                 <div className="absolute left-0 mt-2 w-auto min-w-[200px] max-h-[300px] overflow-y-auto bg-white dark:bg-[#014252] border border-gray-300 dark:border-slate-600 rounded-lg shadow-lg p-3 z-20">
                   <h2 className="text-sm font-medium mb-2 text-gray-700 dark:text-white">Выберите город</h2>
                   {cities.length > 0 ? (
                     <ul className="pl-2 text-sm space-y-1">
-                      {cities.map((city) => (
+                      {cities.map(city => (
                         <li
                           key={city.id}
                           onClick={() => setSelectedCityAndReload(city)}
-                          className={`cursor-pointer hover:underline text-gray-800 dark:text-gray-100 ${
-                            city.id === selectedCity ? "font-bold" : ""
-                          }`}
+                          className={`cursor-pointer hover:underline text-gray-800 dark:text-gray-100 ${city.id === selectedCity ? 'font-bold' : ''}`}
                         >
                           {city.name}
                         </li>
@@ -350,7 +303,6 @@ const HomePage = () => {
             </div>
           </div>
         </div>
-
         {loading ? (
           <div className="flex items-center justify-center min-h-[200px] text-center text-gray-600 dark:text-gray-400">
             Загрузка...
@@ -361,18 +313,17 @@ const HomePage = () => {
           </div>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fit,minmax(210px,1fr))] gap-[10px]">
-            {retailers.map((retailer) => (
+            {retailers.map(retailer => (
               <RetailerCard
                 key={retailer.id}
                 retailer={retailer}
                 onClick={handleRetailerClick}
-                isSelected={String(retailer.id) === String(selectedRetailer)}
+                isSelected={retailer.id === selectedRetailer}
               />
             ))}
           </div>
         )}
       </div>
-
       <footer className="py-8 mx-8 bg-[#F8F8F8] dark:bg-[#012F3A]">
         <div className="flex flex-col justify-between">
           <div className="flex items-center space-x-2 pb-6">
@@ -392,7 +343,9 @@ const HomePage = () => {
               <span className="text-xs text-gray-500 dark:text-gray-400">Мониторинг цен</span>
             </div>
           </div>
-          <div className="text-sm text-gray-500 dark:text-gray-400 pb-2">ООО «ДАТА КОМПАС»</div>
+          <div className="text-sm text-gray-500 dark:text-gray-400 pb-2">
+            ООО «ДАТА КОМПАС»
+          </div>
           <div className="flex space-x-6 text-sm text-gray-500 dark:text-gray-400">
             <a href="#" className="hover:text-gray-900 dark:hover:text-white transition-colors">
               Политика конфиденциальности
