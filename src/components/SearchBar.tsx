@@ -26,32 +26,59 @@ export const SearchBar = () => {
           token: API_TOKEN,
           s: searchTerm,
           filter_city: cityId,
-          filter_grass: 'on', // Фильтр по бренду Grass, если требуется
+          filter_grass: 'on',
+          limit: 20,
+          page: 1,
         },
       });
 
+      console.log('API Response:', response.data); // ДЕБАГ: Проверь в консоли
+
       if (response.data?.code === 200 && response.data?.data?.items) {
         // Преобразуем данные API в ожидаемый формат
-        const products = response.data.data.items.map((item: any) => ({
-          id: item.id || `product-${Math.random()}`, // Уникальный ID, если отсутствует
-          name: item.name || 'Без названия',
-          brand: item.brand || { name: '–' },
-          mid_delta: item.mid_delta || '0.00',
-          children: item.children || { items: [] },
-          concentration: item.children?.items?.length > 0 
-            ? (parseFloat(item.mid_delta || '0') > parseFloat(item.children.items[0].current || '0') ? 'left' : 'right') 
-            : 'left',
-        }));
+        const products = response.data.data.items.map((item: any) => {
+          // Находим первую реальную цену конкурента (не PriseCheck с 0.00)
+          let firstRealPrice = 0;
+          if (item.children?.items && item.children.items.length > 0) {
+            const firstCompetitor = item.children.items.find((child: any) => 
+              parseFloat(child.current || '0') > 0 || parseFloat(child.sale || '0') > 0
+            );
+            firstRealPrice = firstCompetitor ? (parseFloat(firstCompetitor.sale || firstCompetitor.current || '0') || 0) : 0;
+          }
+
+          const median = parseFloat(item.mid_delta || '0');
+          const competitorPrice = firstRealPrice;
+
+          const mappedProduct = {
+            id: item.id || `product-${Math.random()}`,
+            name: item.name || 'Без названия',
+            brand: item.brand || { name: '–' },
+            mid_delta: item.mid_delta || '0.00',
+            children: item.children || { items: [] },
+            concentration: item.children?.items?.length > 0 
+              ? (median > competitorPrice ? 'left' : 'right') 
+              : 'left',
+          };
+
+          console.log('Mapped product:', mappedProduct); // ДЕБАГ: Проверь mapping
+
+          return mappedProduct;
+        });
+
+        console.log('Final products:', products); // ДЕБАГ: Проверь массив
+
         setSearchResults(products);
-        const queryParams = new URLSearchParams(location.search);
-        queryParams.set('search', searchTerm);
-        navigate(`${location.pathname}?${queryParams.toString()}`, { replace: true });
+        // ФИКС: Всегда перенаправляем на /search с параметром
+        navigate(`/search?search=${encodeURIComponent(searchTerm)}`, { replace: true });
       } else {
+        console.log('No items found in response'); // ДЕБАГ
         setSearchResults([]);
+        navigate('/search', { replace: true });
       }
     } catch (error) {
       console.error('Ошибка поиска:', error);
       setSearchResults([]);
+      navigate('/search', { replace: true });
     }
   };
 

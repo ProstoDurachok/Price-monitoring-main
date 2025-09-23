@@ -4,13 +4,14 @@ import { useClickAway } from 'react-use';
 import Header from '../components/Header';
 import RetailerCard from '../components/RetailerCard';
 import { SearchBar } from '../components/SearchBar.tsx';
-import { getCities, getSources, getCategories } from '../api/api';
+import { getSources, getCategories } from '../api/api'; // Убрал getCities
 import LogoImg from '../assets/logoImg.svg';
 import LogoImgWhite from '../assets/logoImgWhite.svg';
 import Logo from '../assets/logo.svg';
 import LogoWhite from '../assets/logoWhite.svg';
 import { useTheme } from '../contexts/ThemeContext';
 import { useSearch } from '../contexts/SearchContext';
+import { useLocation as useLocationCtx } from '../contexts/LocationContext'; // Добавлено: LocationContext
 
 const sanitizeText = (text) => {
   if (!text) return '';
@@ -62,11 +63,10 @@ const CategoryTree = ({ categories, onSelect }) => {
 const HomePage = () => {
   const { isDark } = useTheme();
   const { setSearchResults } = useSearch();
+  const { cities, selectedCity, setSelectedCity } = useLocationCtx(); // ИЗМЕНЕНИЕ: из контекста
   const navigate = useNavigate();
   const location = useLocation();
-  const [selectedCity, setSelectedCity] = useState(null);
   const [selectedRetailer, setSelectedRetailer] = useState(null);
-  const [cities, setCities] = useState([]);
   const [retailers, setRetailers] = useState([]);
   const [categoryOptions, setCategoryOptions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -85,6 +85,15 @@ const HomePage = () => {
       document.body.style.overflow = 'auto';
     };
   }, [isCityOpen]);
+
+  // ИСПРАВЛЕНИЕ: Отдельный useEffect для проверки search params при изменении URL
+  useEffect(() => {
+    const queryParams = new URLSearchParams(location.search);
+    if (queryParams.has('search')) {
+      setSearchResults([]); // Сброс результатов поиска
+      navigate('/search', { replace: true });
+    }
+  }, [location.search, navigate, setSearchResults]);
 
   const fetchRetailersByCity = async (cityId) => {
     try {
@@ -154,49 +163,38 @@ const HomePage = () => {
     }
   };
 
-  const setSelectedCityAndReload = (city) => {
-    setSelectedCity(city.id);
+  // ИЗМЕНЕНИЕ: используем setSelectedCity из контекста
+  const setSelectedCityAndReload = (cityId) => {
+    setSelectedCity(cityId);
     setIsCityOpen(false);
-    saveToLocalStore(city.id, selectedRetailer);
-    fetchRetailersByCity(city.id);
+    saveToLocalStore(cityId, selectedRetailer);
+    // Добавлено: принудительно перезапустить fetch после установки selectedCity
+    setTimeout(() => fetchRetailersByCity(cityId), 0);
   };
 
   useEffect(() => {
     const init = async () => {
       try {
         setLoading(true);
-        const citiesResponse = await getCities();
-        const cityList = (citiesResponse?.data?.data?.items || []).map(city => ({
-          id: city.id || `city-${Math.random()}`,
-          name: city.name || 'Без названия',
-        }));
-
-        setCities(cityList);
+        // ИЗМЕНЕНИЕ: города из контекста, устанавливаем default если null
+        if (!selectedCity && cities.length > 0) {
+          const defaultCity = cities.find(city => city.name.toLowerCase() === 'москва') || cities[0];
+          if (defaultCity) setSelectedCity(defaultCity.id);
+        }
 
         const userData = JSON.parse(localStorage.getItem('user_data')) || {};
         const savedCityId = userData.selected_city;
         const savedRetailerId = userData.selected_retailer;
 
-        const defaultCity =
-          cityList.find(city => city.id === savedCityId) ||
-          cityList.find(city => city.name.toLowerCase() === 'москва') ||
-          cityList[0];
+        const defaultCityId = selectedCity || savedCityId || (cities[0]?.id);
 
-        if (defaultCity) {
-          setSelectedCity(defaultCity.id);
+        if (defaultCityId) {
           setSelectedRetailer(savedRetailerId || null);
-          saveToLocalStore(defaultCity.id, savedRetailerId);
-          await fetchRetailersByCity(defaultCity.id);
+          saveToLocalStore(defaultCityId, savedRetailerId);
+          await fetchRetailersByCity(defaultCityId);
         } else {
           console.error('No default city found');
           setRetailers([]);
-        }
-
-        // Сбрасываем результаты поиска при загрузке главной страницы
-        setSearchResults([]);
-        const queryParams = new URLSearchParams(location.search);
-        if (queryParams.has('search')) {
-          navigate('/search', { replace: true });
         }
       } catch (error) {
         console.error('Error loading initial data:', error);
@@ -206,8 +204,17 @@ const HomePage = () => {
       }
     };
 
-    init();
-  }, [navigate, setSearchResults, location.search]);
+    if (cities.length > 0) { // Ждём загрузки городов из контекста
+      init();
+    }
+  }, [cities]); // Зависимость от cities из контекста
+
+  // ИЗМЕНЕНИЕ: Добавлен useEffect для пересчёта при смене selectedCity
+  useEffect(() => {
+    if (selectedCity && !loading) {
+      fetchRetailersByCity(selectedCity);
+    }
+  }, [selectedCity]);
 
   const handleRetailerClick = (retailer) => {
     try {
@@ -288,7 +295,7 @@ const HomePage = () => {
                       {cities.map(city => (
                         <li
                           key={city.id}
-                          onClick={() => setSelectedCityAndReload(city)}
+                          onClick={() => setSelectedCityAndReload(city.id)}
                           className={`cursor-pointer hover:underline text-gray-800 dark:text-gray-100 ${city.id === selectedCity ? 'font-bold' : ''}`}
                         >
                           {city.name}

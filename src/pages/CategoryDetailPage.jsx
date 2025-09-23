@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
-import { ChevronRight, Search } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import Header from '../components/Header';
 import StatCard from '../components/StatCard';
 import ProductTable from '../components/ProductTable';
@@ -9,50 +9,9 @@ import { useClickAway } from 'react-use';
 import PriceChart from '../components/PriceChart';
 import { Pagination } from '../components/Pagination';
 import { useSearch } from '../contexts/SearchContext';
-import { getCities, getCategories, getProducts } from '../api/api';
-import axios from 'axios';
-
-// Sample SearchBar component
-const SearchBar = () => {
-  const { searchResults, setSearchResults } = useSearch();
-  const location = useLocation();
-  const queryParams = new URLSearchParams(location.search);
-  const searchValue = queryParams.get('search') || '';
-  const [inputValue, setInputValue] = useState(searchValue);
-
-  useEffect(() => {
-    setInputValue(searchValue);
-  }, [searchValue]);
-
-  const handleSearch = async (e) => {
-    if (e.key === 'Enter' && inputValue.trim()) {
-      try {
-        const response = await getProducts({
-          city_id: queryParams.get('city'),
-          source_id: queryParams.get('source'),
-          search: inputValue,
-        });
-        setSearchResults(response.data.data.items);
-      } catch (error) {
-        console.error('Search error:', error);
-      }
-    }
-  };
-
-  return (
-    <div className="relative">
-      <input
-        type="text"
-        value={inputValue}
-        onChange={(e) => setInputValue(e.target.value)}
-        onKeyDown={handleSearch}
-        placeholder="Поиск товаров..."
-        className="pl-10 pr-4 py-2 h-[42px] border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-      />
-      <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-500 dark:text-gray-400" />
-    </div>
-  );
-};
+import { getCategories, getProducts, getSources } from '../api/api'; // Убрал getCities
+import { useLocation as useLocationCtx } from '../contexts/LocationContext'; // Добавлено: LocationContext
+import { SearchBar } from '../components/SearchBar.tsx'; // Импорт нормального SearchBar
 
 const CategoryDetailPage = () => {
   const { retailerName, categorySlug } = useParams();
@@ -60,12 +19,12 @@ const CategoryDetailPage = () => {
   const location = useLocation();
   const queryParams = new URLSearchParams(location.search);
   const { searchResults, setSearchResults } = useSearch();
+  const { cities, selectedCity, setSelectedCity } = useLocationCtx(); // ИЗМЕНЕНИЕ: из контекста
 
   const [selectedCategory, setSelectedCategory] = useState(null);
-  const [selectedCity, setSelectedCity] = useState('89724176-7911-4116-b035-fb79aafaa41f');
-  const [cities, setCities] = useState([]);
   const [retailerId, setRetailerId] = useState('');
   const [retailerNameDisplay, setRetailerNameDisplay] = useState('');
+  const [retailerImage, setRetailerImage] = useState('');
   const [showChart, setShowChart] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedChartData, setSelectedChartData] = useState([]);
@@ -79,6 +38,7 @@ const CategoryDetailPage = () => {
   const [categoryOptions, setCategoryOptions] = useState([]);
   const [categoryStack, setCategoryStack] = useState([]);
   const [selectedPath, setSelectedPath] = useState([]);
+  const [rawCategories, setRawCategories] = useState({});
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const itemsPerPage = 10;
@@ -107,7 +67,7 @@ const CategoryDetailPage = () => {
       }));
   }, []);
 
-    const buildCategoryTreeTable = (flatList, parentId = null) => {
+  const buildCategoryTreeTable = (flatList, parentId = null) => {
     return flatList
       .filter(cat => (cat.pid || null) === parentId)
       .map(cat => ({
@@ -151,36 +111,83 @@ const CategoryDetailPage = () => {
       }));
   };
 
-  const findCategoryPath = (flatList, targetId, path = []) => {
+  const findCategoryPath = (flatList, targetId, path = [], visited = new Set()) => {
     for (const cat of flatList) {
-      const currentPath = [...path, {
+      if (visited.has(cat.id)) continue;
+      const currentPathItem = {
         id: cat.id,
         name: sanitizeText(cat.children_titles || cat.name),
         discount: cat.sum_delta ? `${parseFloat(cat.sum_delta).toFixed(1)} %` : '0 %',
         totalSku: cat.sum || 0,
-        medianPercentage: cat.prices?.low_delta ? `${parseFloat(cat.prices.low_delta).toFixed(1)} %` : '0 %',
+        medianPercentage: cat.prices?.p110 ? `${parseFloat(cat.prices.p110).toFixed(1)} %` : '0 %',
         weekDynamic: cat.last_delta ? `${parseFloat(cat.last_delta).toFixed(1)}` : '-',
-      }];
+      };
+      const currentPath = [...path, currentPathItem];
       if (cat.id === targetId) {
         return currentPath;
       }
       if (cat.has_children) {
-        const childPath = findCategoryPath(Object.values(flatList).filter(c => c.pid === cat.id), targetId, currentPath);
+        const children = flatList.filter(c => c.pid === cat.id);
+        const newVisited = new Set(visited);
+        newVisited.add(cat.id);
+        const childPath = findCategoryPath(flatList, targetId, currentPath, newVisited);
         if (childPath) return childPath;
       }
     }
     return null;
   };
 
-  const setSelectedCityTest = (city) => {
+  // ИЗМЕНЕНИЕ: используем setSelectedCity из контекста
+  const setSelectedCityTest = (cityId) => {
     try {
-      const userData = JSON.parse(localStorage.getItem('user_data')) || {};
-      localStorage.setItem('user_data', JSON.stringify({ ...userData, selected_city: city.id }));
-      setSelectedCity(city.id);
-      fetchCategories(city.id, retailerId);
+      setSelectedCity(cityId);
+      setSelectedPath([]);
+      setCategoryStack([]);
+      setRawCategories({});
+      setChildCategories([]);
+      setSelectedCategory(null);
+      setProducts([]);
+      // FIXED: проверка перед fetch
+      if (Object.keys(rawCategories).length === 0 && retailerId) {
+        fetchCategories(cityId, retailerId);
+      }
+      if (retailerId) {
+        fetchRetailerStats(cityId, retailerId);
+      }
     } catch {
       console.error('Error saving city to localStorage');
       setError('Ошибка при сохранении города.');
+    }
+  };
+
+  const fetchRetailerStats = async (cityId, sourceId) => {
+    if (!cityId || !sourceId) {
+      setError('Город или ритейлер не выбран.');
+      return;
+    }
+    try {
+      const response = await getSources(cityId);
+      const retailer = response.data.data.items.find(item => item.id === sourceId);
+      if (retailer) {
+        setStats({
+          discount: retailer.sum_delta ? `${parseFloat(retailer.sum_delta).toFixed(1)} %` : '0 %',
+          totalSku: retailer.sum || 0,
+          medianPercentage: retailer.prices?.p110 ? `${parseFloat(retailer.prices.p110).toFixed(1)} %` : '0 %',
+          weekDynamic: retailer.last_delta ? `${parseFloat(retailer.last_delta).toFixed(1)}` : '-',
+        });
+        setRetailerImage(retailer.image || '');
+      } else {
+        setStats({
+          discount: '0 %',
+          totalSku: 0,
+          medianPercentage: '0 %',
+          weekDynamic: '-',
+        });
+        setRetailerImage('');
+      }
+    } catch (error) {
+      console.error('Ошибка загрузки статистики ритейлера:', error);
+      setError('Ошибка при загрузке статистики ритейлера.');
     }
   };
 
@@ -189,15 +196,28 @@ const CategoryDetailPage = () => {
       setError('Город или ритейлер не выбран.');
       return;
     }
+    // FIXED: проверка на уже загруженные данные
+    if (Object.keys(rawCategories).length > 0 && rawCategories[sourceId]) {
+      return; // Не перезагружаем
+    }
     try {
       const response = await getCategories(cityId, sourceId);
       const rawData = response.data?.data?.items;
+
+      setRawCategories(rawData || {});
 
       if (!rawData || !Object.keys(rawData).length) {
         setCategoryOptions([]);
         setChildCategories([]);
         setCategoryStack([]);
         setSelectedPath([]);
+        setSelectedCategory(null);
+        setStats({
+          discount: '0 %',
+          totalSku: 0,
+          medianPercentage: '0 %',
+          weekDynamic: '-',
+        });
         return;
       }
 
@@ -208,31 +228,35 @@ const CategoryDetailPage = () => {
       setCategoryStack([treeTable]);
 
       if (categorySlug && categorySlug !== '0') {
-        const currentCategory = allValues.find(cat => cat.id === categorySlug);
-        if (currentCategory) {
-          if (currentCategory.has_children) {
+        const currentCategoryRaw = allValues.find(cat => cat.id === categorySlug);
+        if (currentCategoryRaw) {
+          const fullPath = findCategoryPath(allValues, categorySlug);
+          if (fullPath) {
+            setSelectedPath(fullPath);
+            setSelectedCategory(fullPath[fullPath.length - 1]);
+          }
+          setStats({
+            discount: currentCategoryRaw.sum_delta ? `${parseFloat(currentCategoryRaw.sum_delta).toFixed(1)} %` : '0 %',
+            totalSku: currentCategoryRaw.sum || 0,
+            medianPercentage: currentCategoryRaw.prices?.p110 ? `${parseFloat(currentCategoryRaw.prices.p110).toFixed(1)} %` : '0 %',
+            weekDynamic: currentCategoryRaw.last_delta ? `${parseFloat(currentCategoryRaw.last_delta).toFixed(1)}` : '-',
+          });
+          if (currentCategoryRaw.has_children) {
             const childrenTable = buildCategoryTreeTable(allValues, categorySlug);
             setChildCategories(childrenTable);
-            setStats({
-              discount: currentCategory.sum_delta ? `${parseFloat(currentCategory.sum_delta).toFixed(1)} %` : '0 %',
-              totalSku: currentCategory.sum || 0,
-              medianPercentage: currentCategory.prices?.low_delta ? `${parseFloat(currentCategory.prices.low_delta).toFixed(1)} %` : '0 %',
-              weekDynamic: currentCategory.last_delta ? `${parseFloat(currentCategory.last_delta).toFixed(1)}` : '-',
-            });
           } else {
             setChildCategories([]);
-            setStats({
-              discount: currentCategory.sum_delta ? `${parseFloat(currentCategory.sum_delta).toFixed(1)} %` : '0 %',
-              totalSku: currentCategory.sum || 0,
-              medianPercentage: currentCategory.prices?.low_delta ? `${parseFloat(currentCategory.prices.low_delta).toFixed(1)} %` : '0 %',
-              weekDynamic: currentCategory.last_delta ? `${parseFloat(currentCategory.last_delta).toFixed(1)}` : '-',
-            });
           }
-          const path = findCategoryPath(allValues, categorySlug);
-          if (path) {
-            setSelectedPath(path.slice(0, -1)); // Exclude the current category from breadcrumbs
-            setSelectedCategory({ id: currentCategory.id, name: sanitizeText(currentCategory.children_titles || currentCategory.name) });
-          }
+        } else {
+          setSelectedPath([]);
+          setSelectedCategory(null);
+          setChildCategories(treeTable);
+          setStats({
+            discount: '0 %',
+            totalSku: 0,
+            medianPercentage: '0 %',
+            weekDynamic: '-',
+          });
         }
       } else {
         setChildCategories(treeTable);
@@ -248,6 +272,11 @@ const CategoryDetailPage = () => {
     } catch (error) {
       console.error('Error fetching categories:', error);
       setError('Ошибка при загрузке категорий.');
+      setSelectedPath([]);
+      setCategoryStack([]);
+      setRawCategories({});
+      setChildCategories([]);
+      setSelectedCategory(null);
     }
   };
 
@@ -264,8 +293,8 @@ const CategoryDetailPage = () => {
       }
 
       const response = await getProducts(
-        queryParams.get('city') || selectedCity,
-        queryParams.get('source') || retailerId,
+        selectedCity, // ИЗМЕНЕНИЕ: из контекста
+        retailerId,
         categorySlug !== '0' ? categorySlug : undefined
       );
 
@@ -329,7 +358,7 @@ const CategoryDetailPage = () => {
       setStats({
         discount: category.sum_delta ? `${parseFloat(category.sum_delta).toFixed(1)} %` : '0 %',
         totalSku: category.sum || 0,
-        medianPercentage: category.prices?.low_delta ? `${parseFloat(category.prices.low_delta).toFixed(1)} %` : '0 %',
+        medianPercentage: category.prices?.p110 ? `${parseFloat(category.prices.p110).toFixed(1)} %` : '0 %',
         weekDynamic: category.last_delta ? `${parseFloat(category.last_delta).toFixed(1)}` : '-',
       });
     } catch (err) {
@@ -342,24 +371,18 @@ const CategoryDetailPage = () => {
       setIsLoading(true);
       setError(null);
       try {
-        const [citiesResponse] = await Promise.all([getCities()]);
-        const cityList = citiesResponse.data.data.items.map(city => ({
-          id: city.id,
-          name: city.name,
-        }));
-        setCities(cityList);
-
-        const userData = JSON.parse(localStorage.getItem('user_data')) || {};
-        const defaultCity =
-          cityList.find(city => city.id === userData.selected_city) ||
-          cityList.find(city => city.id === selectedCity) ||
-          cityList[0];
-        setSelectedCity(defaultCity?.id || selectedCity);
+        // ИЗМЕНЕНИЕ: города из контекста, устанавливаем default если null
+        if (!selectedCity && cities.length > 0) {
+          const defaultCity = cities[0];
+          setSelectedCity(defaultCity.id);
+        }
 
         getRetailData();
         if (retailerId) {
           await Promise.all([
-            fetchCategories(defaultCity?.id || selectedCity, retailerId),
+            // FIXED: проверка перед fetchCategories
+            ...(Object.keys(rawCategories).length === 0 ? [fetchCategories(selectedCity, retailerId)] : []),
+            fetchRetailerStats(selectedCity, retailerId),
             getCategoryName(),
             !isSearch && fetchProducts(currentPage),
           ]);
@@ -380,7 +403,7 @@ const CategoryDetailPage = () => {
       setIsLoading(false);
       setInitialFetchDone(true);
     }
-  }, [retailerName, categorySlug, retailerId, isSearch]);
+  }, [retailerName, categorySlug, retailerId, isSearch]); // Зависимости
 
   useEffect(() => {
     if (currentPage !== 1 && childCategories.length === 0 && !isSearch) {
@@ -392,6 +415,8 @@ const CategoryDetailPage = () => {
     if (searchResults.length > 0 && isSearch) {
       setProducts(searchResults);
       setTotalPages(Math.ceil(searchResults.length / itemsPerPage));
+      setSelectedPath([]);
+      setChildCategories([]);
       setIsLoading(false);
       setError(null);
       setInitialFetchDone(true);
@@ -414,10 +439,17 @@ const CategoryDetailPage = () => {
   };
 
   const handleCategoryClick = (category) => {
+    if (!rawCategories || Object.keys(rawCategories).length === 0) {
+      setError('Нет данных для подкатегорий. Перезагрузите страницу.');
+      return;
+    }
+
+    const allValues = Object.values(rawCategories);
     setSelectedCategory(category);
-    if (category.children?.length > 0) {
-      setCategoryStack(prev => [...prev, category.children]);
-      setChildCategories(category.children);
+    if (category.children?.length > 0 || category.hasChildren) {
+      const newStackItem = buildCategoryTreeTable(allValues, category.id);
+      setCategoryStack(prev => [...prev, newStackItem]);
+      setChildCategories(newStackItem);
       setProducts([]);
       setError(null);
       setSelectedPath(prev => [...prev, category]);
@@ -427,6 +459,7 @@ const CategoryDetailPage = () => {
         medianPercentage: category.medianPercentage,
         weekDynamic: category.weekDynamic,
       });
+      navigate(`/retailer/${retailerName}/category/${category.id}`);
     } else {
       setSelectedPath(prev => [...prev, category]);
       navigate(`/retailer/${retailerName}/category/${category.id}`);
@@ -436,8 +469,9 @@ const CategoryDetailPage = () => {
   const handleBreadcrumbClick = (index) => {
     if (index === -1) {
       setSelectedCategory(null);
-      setChildCategories(categoryStack[0]);
-      setCategoryStack([categoryStack[0]]);
+      const rootStack = categoryStack[0] || [];
+      setChildCategories(rootStack);
+      setCategoryStack([rootStack]);
       setSelectedPath([]);
       setStats({
         discount: '0 %',
@@ -445,12 +479,14 @@ const CategoryDetailPage = () => {
         medianPercentage: '0 %',
         weekDynamic: '-',
       });
+      setProducts([]);
       navigate(`/retailer/${retailerName}/category/0`);
-    } else {
+      setRetailerImage('');
+    } else if (index < selectedPath.length - 1) {
       const newStack = categoryStack.slice(0, index + 1);
       const newPath = selectedPath.slice(0, index + 1);
       setCategoryStack(newStack);
-      setChildCategories(newStack[newStack.length - 1]);
+      setChildCategories(newStack[newStack.length - 1] || []);
       setSelectedPath(newPath);
       const parentCategory = newPath[newPath.length - 1];
       setSelectedCategory(parentCategory);
@@ -460,6 +496,7 @@ const CategoryDetailPage = () => {
         medianPercentage: parentCategory.medianPercentage,
         weekDynamic: parentCategory.weekDynamic,
       });
+      setProducts([]);
       navigate(`/retailer/${retailerName}/category/${parentCategory.id}`);
     }
   };
@@ -509,23 +546,36 @@ const CategoryDetailPage = () => {
   const breadcrumbs = [
     {
       name: 'Рейтинг ритейлеров',
+      id: 'root',
       href: '/',
       onClick: () => {
         setSearchResults([]);
+        setSelectedPath([]);
         navigate('/');
       },
     },
-    { name: retailerNameDisplay || localStorage.getItem('retailerName') || 'Ритейлер', href: `/retailer/${retailerName}` },
-    ...(categorySlug && categorySlug !== '0' && !isSearch
-      ? selectedPath.map((cat, index) => ({
+    { 
+      name: retailerNameDisplay || localStorage.getItem('retailerName') || 'Ритейлер', 
+      id: 'retailer',
+      href: `/retailer/${retailerName}`,
+      onClick: () => {
+        setSelectedPath([]);
+        navigate(`/retailer/${retailerName}`);
+      }
+    },
+    ...(isSearch 
+      ? [{ name: `Поиск по "${searchValue}"`, id: 'search', clickable: false }]
+      : selectedPath.map((cat, index) => ({
           name: cat.name,
+          id: cat.id,
           href: null,
           onClick: () => handleBreadcrumbClick(index),
+          clickable: index < selectedPath.length - 1,
         }))
-      : isSearch
-      ? [{ name: `Поиск по "${searchValue}"`, href: null }]
-      : []),
+    ),
   ];
+
+  const paginatedProducts = products.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage); // Для слайса
 
   return (
     <div className="min-h-screen bg-[#F8F8F8] dark:bg-[#012F3A] transition-colors duration-200">
@@ -539,11 +589,14 @@ const CategoryDetailPage = () => {
         <div className="mb-6 flex justify-between items-center bg-white dark:bg-[#014252]">
           <div>
             <div className="flex items-center">
-              <div
-                className="w-12 h-12 rounded-xl flex items-center justify-center text-white font-bold text-lg"
-                style={{ backgroundColor: '#eab308' }}
-              >
-                {retailerNameDisplay ? retailerNameDisplay[0] : ''}
+              <div className="w-12 h-12 rounded-xl flex items-center justify-center">
+                {retailerImage ? (
+                  <img src={retailerImage} alt="Retailer logo" className="w-full h-full object-contain rounded-xl" />
+                ) : (
+                  <span className="text-white font-bold text-lg bg-[#eab308] w-full h-full flex items-center justify-center rounded-xl">
+                    {retailerNameDisplay ? retailerNameDisplay[0] : ''}
+                  </span>
+                )}
               </div>
               <div className="py-[5px] pl-[5px]">
                 <h1 className="text-3xl font-bold text-gray-900 dark:text-white">{retailerNameDisplay}</h1>
@@ -551,8 +604,8 @@ const CategoryDetailPage = () => {
             </div>
             <nav className="flex items-center mt-2 space-x-2 text-sm text-gray-600 dark:text-gray-400 mb-6">
               {breadcrumbs.map((crumb, index) => (
-                <React.Fragment key={index}>
-                  {crumb.href || crumb.onClick ? (
+                <React.Fragment key={crumb.id || index}>
+                  {(crumb.href || (crumb.clickable && crumb.onClick)) ? (
                     <button
                       onClick={crumb.onClick || (() => navigate(crumb.href))}
                       className="hover:text-gray-900 dark:hover:text-white transition-colors"
@@ -602,7 +655,7 @@ const CategoryDetailPage = () => {
                 <div className="relative inline-block">
                   <select
                     value={selectedCity}
-                    onChange={(e) => setSelectedCityTest({ id: e.target.value, name: cities.find(city => city.id === e.target.value)?.name })}
+                    onChange={(e) => setSelectedCityTest(e.target.value)}
                     className="px-4 py-2 h-[42px] border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent appearance-none transition-colors duration-200"
                   >
                     {cities.map((city) => (
@@ -627,7 +680,7 @@ const CategoryDetailPage = () => {
           <StatCard type="dynamic" value={stats.weekDynamic} label="Динамика за 7 дней" />
         </div>
 
-        {categorySlug && categorySlug !== '0' && !isSearch && (
+        {selectedPath.length > 0 && !isSearch && (
           <div className="mb-4 text-sm text-blue-600 dark:text-blue-400 flex flex-wrap gap-1 items-center">
             <button
               onClick={() => handleBreadcrumbClick(-1)}
@@ -635,7 +688,7 @@ const CategoryDetailPage = () => {
             >
               Все категории
             </button>
-            {selectedPath.map((cat, index) => (
+            {selectedPath.slice(0, -1).map((cat, index) => (
               <span key={cat.id} className="flex items-center gap-1">
                 <span>/</span>
                 <button
@@ -646,6 +699,12 @@ const CategoryDetailPage = () => {
                 </button>
               </span>
             ))}
+            {selectedPath.length > 0 && (
+              <span className="flex items-center gap-1">
+                <span>/</span>
+                <span className="font-medium">{selectedPath[selectedPath.length - 1].name}</span>
+              </span>
+            )}
           </div>
         )}
 
@@ -654,7 +713,7 @@ const CategoryDetailPage = () => {
             Загрузка...
           </div>
         ) : error ? (
-          <div className="flex items-center justify-center min-h-[200px] text-center text-red-600 dark:text-red-400 bg-red-100 dark:bg-red-900/30 p-4 rounded-lg">
+          <div className="flex items-center justify-center min-h-[200px] text-red-600 dark:text-red-400 bg-red-100 dark:bg-red-900/30 p-4 rounded-lg">
             {error}
           </div>
         ) : childCategories.length > 0 ? (
@@ -670,7 +729,8 @@ const CategoryDetailPage = () => {
         ) : (
           <>
             <ProductTable
-              products={products.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage)}
+              allProducts={products} // Добавлено: весь массив для сортировки
+              products={paginatedProducts} // Слайс
               onRowClick={handleProductClick}
               currentPage={currentPage}
             />

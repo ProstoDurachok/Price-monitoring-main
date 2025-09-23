@@ -2,16 +2,13 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import Header from '../components/Header';
-import { getCategories, getSources, getCities } from '../api/api';
+import { getCategories, getSources } from '../api/api'; // Убрал getCities
 import StatCard from '../components/StatCard';
 import CategoryTable from '../components/CategoryTable';
 import { useTheme } from '../contexts/ThemeContext';
-import LogoImg from '../assets/logoImg.svg';
-import LogoImgWhite from '../assets/logoImgWhite.svg';
-import Logo from '../assets/logo.svg';
-import LogoWhite from '../assets/logoWhite.svg';
 import { SearchBar } from '../components/SearchBar.tsx';
 import { useSearch } from '../contexts/SearchContext';
+import { useLocation as useLocationCtx } from '../contexts/LocationContext'; // Добавлено: LocationContext
 import ProductTable from '../components/ProductTable';
 import { Pagination } from '../components/Pagination';
 
@@ -22,20 +19,20 @@ const RetailerDetailPage = () => {
   const location = useLocation();
   const queryParams = new URLSearchParams(location.search);
   const { searchResults, setSearchResults } = useSearch();
+  const { cities, selectedCity, setSelectedCity } = useLocationCtx(); // ИЗМЕНЕНИЕ: из контекста
   const [isCategoryOpen, setIsCategoryOpen] = useState(false);
-  const [selectedCity, setSelectedCity] = useState(null);
   const [selectedRetailer, setSelectedRetailer] = useState('');
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [retailerId, setRetailerId] = useState('');
   const [retailerDisplayName, setRetailerDisplayName] = useState('');
   const [retailerImage, setRetailerImage] = useState('');
-  const [cities, setCities] = useState([]);
   const categoryRef = useRef(null);
   const [categoryOptions, setCategoryOptions] = useState([]);
   const [categoryOptionsTable, setCategoryOptionsTable] = useState([]);
   const [categoryStack, setCategoryStack] = useState([]);
   const [currentCategoriesTable, setCurrentCategoriesTable] = useState([]);
   const [selectedPath, setSelectedPath] = useState([]);
+  const [rawCategories, setRawCategories] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [stats, setStats] = useState({
@@ -109,6 +106,29 @@ const RetailerDetailPage = () => {
       }));
   };
 
+  const findCategoryPath = (flatList, targetId, path = []) => {
+    for (const cat of flatList) {
+      const currentPathItem = {
+        id: cat.id,
+        name: sanitizeText(cat.children_titles || cat.name),
+        discount: cat.sum_delta ? `${parseFloat(cat.sum_delta).toFixed(1)} %` : '0 %',
+        totalSku: cat.sum || 0,
+        medianPercentage: cat.prices?.p110 ? `${parseFloat(cat.prices.p110).toFixed(1)} %` : '0 %',
+        weekDynamic: cat.last_delta ? `${parseFloat(cat.last_delta).toFixed(1)}` : '-',
+      };
+      const currentPath = [...path, currentPathItem];
+      if (cat.id === targetId) {
+        return currentPath;
+      }
+      if (cat.has_children) {
+        const children = flatList.filter(c => c.pid === cat.id);
+        const childPath = findCategoryPath(children, targetId, currentPath);
+        if (childPath) return childPath;
+      }
+    }
+    return null;
+  };
+
   const handleBreadcrumbClick = (index) => {
     if (index === -1) {
       setCurrentCategoriesTable(categoryOptionsTable);
@@ -117,12 +137,14 @@ const RetailerDetailPage = () => {
       setSelectedCategory(null);
       fetchRetailerStats(selectedCity, retailerId);
       setSearchResults([]);
-      const queryParams = new URLSearchParams(location.search);
-      if (queryParams.has('search')) {
-        queryParams.delete('search');
-        navigate(`/retailer/${retailerName}?${queryParams.toString()}`, { replace: true });
+      const qParams = new URLSearchParams(location.search);
+      if (qParams.has('search')) {
+        qParams.delete('search');
+        navigate(`/retailer/${retailerName}?${qParams.toString()}`, { replace: true });
+      } else {
+        navigate(`/retailer/${retailerName}`);
       }
-    } else {
+    } else if (index < selectedPath.length - 1) {
       const newStack = categoryStack.slice(0, index + 1);
       const newPath = selectedPath.slice(0, index + 1);
       setCategoryStack(newStack);
@@ -137,25 +159,30 @@ const RetailerDetailPage = () => {
         weekDynamic: parentCategory.weekDynamic,
       });
       setSearchResults([]);
-      const queryParams = new URLSearchParams(location.search);
-      if (queryParams.has('search')) {
-        queryParams.delete('search');
-        navigate(`/retailer/${retailerName}?${queryParams.toString()}`, { replace: true });
+      const qParams = new URLSearchParams(location.search);
+      if (qParams.has('search')) {
+        qParams.delete('search');
+        navigate(`/retailer/${retailerName}?${qParams.toString()}`, { replace: true });
       }
     }
   };
 
-  const setSelectedCityTest = (city) => {
+  // ИЗМЕНЕНИЕ: используем setSelectedCity из контекста
+  const setSelectedCityTest = (cityId) => {
     try {
-      const userData = JSON.parse(localStorage.getItem('user_data')) || {};
-      localStorage.setItem('user_data', JSON.stringify({
-        ...userData,
-        selected_city: city.id,
-      }));
-      setSelectedCity(city.id);
+      setSelectedCity(cityId);
+      // FIXED: полный сброс при смене города
+      setSelectedPath([]);
+      setCategoryStack([]);
+      setRawCategories({});
+      setCurrentCategoriesTable([]);
+      setSelectedCategory(null);
       if (retailerId) {
-        fetchRetailerStats(city.id, retailerId);
-        fetchCategories(city.id, retailerId);
+        fetchRetailerStats(cityId, retailerId);
+        // Проверяем: если rawCategories пустые — загружаем
+        if (Object.keys(rawCategories).length === 0) {
+          fetchCategories(cityId, retailerId);
+        }
       }
     } catch {
       console.error('Ошибка сохранения города в localStorage');
@@ -164,9 +191,16 @@ const RetailerDetailPage = () => {
   };
 
   const handleCategoryClick = (category) => {
-    if (category.children?.length > 0) {
-      setCategoryStack(prev => [...prev, category.children]);
-      setCurrentCategoriesTable(category.children);
+    if (!rawCategories || Object.keys(rawCategories).length === 0) {
+      setError('Нет данных для подкатегорий. Перезагрузите страницу.');
+      return;
+    }
+
+    const allValues = Object.values(rawCategories);
+    if (category.children?.length > 0 || category.hasChildren) {
+      const newStackItem = buildCategoryTreeTable(allValues, category.id);
+      setCategoryStack(prev => [...prev, newStackItem]);
+      setCurrentCategoriesTable(newStackItem);
       setSelectedPath(prev => [...prev, category]);
       setSelectedCategory(category);
       setStats({
@@ -176,6 +210,7 @@ const RetailerDetailPage = () => {
         weekDynamic: category.weekDynamic,
       });
     } else {
+      setSelectedPath(prev => [...prev, category]);
       setSelectedCategory(category);
       saveToLocalStore(selectedRetailer, category.id);
       navigate(`/retailer/${retailerName}/category/${category.id}`);
@@ -208,10 +243,16 @@ const RetailerDetailPage = () => {
       setLoading(false);
       return;
     }
+    // FIXED: проверка на уже загруженные данные
+    if (Object.keys(rawCategories).length > 0 && rawCategories[sourceId]) {
+      return; // Не перезагружаем
+    }
     try {
       setLoading(true);
       const response = await getCategories(cityId, sourceId);
       const rawData = response.data?.data?.items;
+
+      setRawCategories(rawData || {});
 
       if (!rawData || Object.keys(rawData).length === 0) {
         setCategoryOptions([]);
@@ -219,6 +260,7 @@ const RetailerDetailPage = () => {
         setCurrentCategoriesTable([]);
         setCategoryStack([]);
         setSelectedPath([]);
+        setSelectedCategory(null);
         return;
       }
 
@@ -230,9 +272,15 @@ const RetailerDetailPage = () => {
       setCurrentCategoriesTable(treeTable);
       setCategoryStack([treeTable]);
       setSelectedPath([]);
+      setSelectedCategory(null);
     } catch (error) {
       console.error('Ошибка загрузки категорий:', error);
       setError('Ошибка при загрузке категорий.');
+      setSelectedPath([]);
+      setCategoryStack([]);
+      setRawCategories({});
+      setCurrentCategoriesTable([]);
+      setSelectedCategory(null);
     } finally {
       setLoading(false);
     }
@@ -339,8 +387,8 @@ const RetailerDetailPage = () => {
   }, []);
 
   useEffect(() => {
-    const queryParams = new URLSearchParams(location.search);
-    if (queryParams.has('search')) {
+    const qParams = new URLSearchParams(location.search);
+    if (qParams.has('search')) {
       setSelectedCategory(null);
       setCategoryStack([categoryOptionsTable]);
       setCurrentCategoriesTable(categoryOptionsTable);
@@ -353,26 +401,22 @@ const RetailerDetailPage = () => {
       try {
         setLoading(true);
         setError(null);
-        const citiesResponse = await getCities();
-        const cityList = citiesResponse.data.data.items.map(city => ({
-          id: city.id,
-          name: city.name,
-        }));
 
-        setCities(cityList);
-
-        const userData = JSON.parse(localStorage.getItem('user_data')) || {};
-        const defaultCity = cityList.find(city => city.id === userData.selected_city) ||
-                           cityList.find(city => city.id === DEFAULT_CITY_ID) ||
-                           cityList[0];
-        setSelectedCity(defaultCity?.id || DEFAULT_CITY_ID);
+        // ИЗМЕНЕНИЕ: города из контекста, устанавливаем default если null
+        if (!selectedCity) {
+          const defaultCity = cities.find(city => city.id === DEFAULT_CITY_ID) || cities[0];
+          if (defaultCity) setSelectedCity(defaultCity.id);
+        }
 
         getRetailData();
         if (retailerName && retailerName.includes('_')) {
           const [id] = retailerName.split('_');
           if (id) {
-            await fetchRetailerStats(defaultCity?.id || DEFAULT_CITY_ID, id);
-            await fetchCategories(defaultCity?.id || DEFAULT_CITY_ID, id);
+            await fetchRetailerStats(selectedCity || DEFAULT_CITY_ID, id);
+            // FIXED: проверка перед fetchCategories
+            if (Object.keys(rawCategories).length === 0) {
+              await fetchCategories(selectedCity || DEFAULT_CITY_ID, id);
+            }
           } else {
             setError('Некорректный идентификатор ритейлера.');
           }
@@ -393,31 +437,45 @@ const RetailerDetailPage = () => {
       setError('Ритейлер не указан.');
       setLoading(false);
     }
-  }, [retailerName]);
+  }, [retailerName]); // Убрал selectedCity — оно из контекста, но fetch только при смене retailer
 
   const isSearch = queryParams.has('search');
 
   const breadcrumbs = [
-    { name: 'Рейтинг ритейлеров', href: '/', onClick: () => {
-      setSearchResults([]);
-      const queryParams = new URLSearchParams(location.search);
-      if (queryParams.has('search')) {
-        queryParams.delete('search');
-        navigate(`/?${queryParams.toString()}`, { replace: true });
-      } else {
-        navigate('/');
+    { 
+      name: 'Рейтинг ритейлеров', 
+      id: 'root',
+      href: '/', 
+      onClick: () => {
+        setSearchResults([]);
+        setSelectedPath([]);
+        const qParams = new URLSearchParams(location.search);
+        if (qParams.has('search')) {
+          qParams.delete('search');
+          navigate(`/?${qParams.toString()}`, { replace: true });
+        } else {
+          navigate('/');
+        }
       }
-    }},
-    { name: retailerDisplayName || localStorage.getItem('retailerName') || 'Ритейлер', href: null },
-    ...(selectedPath.map((cat, index) => ({
+    },
+    { 
+      name: retailerDisplayName || localStorage.getItem('retailerName') || 'Ритейлер', 
+      id: 'retailer',
+      href: null,
+      clickable: false
+    },
+    ...(isSearch ? [{ name: `Поиск: "${queryParams.get('search')}"`, id: 'search', href: null, clickable: false }] : selectedPath.map((cat, index) => ({
       name: cat.name,
+      id: cat.id,
       href: null,
       onClick: () => handleBreadcrumbClick(index),
+      clickable: index < selectedPath.length - 1,
     }))),
-    ...(isSearch ? [{ name: `Поиск: "${queryParams.get('search')}"`, href: null }] : []),
   ];
 
-  const totalPages = Math.ceil(searchResults.length / itemsPerPage);
+  const safeSearchResults = searchResults || [];
+  const totalPages = Math.ceil(safeSearchResults.length / itemsPerPage);
+  const paginatedSearchResults = safeSearchResults.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage); // Для слайса
 
   return (
     <div className="min-h-screen bg-[#F8F8F8] dark:bg-[#012F3A] transition-colors duration-200">
@@ -448,8 +506,8 @@ const RetailerDetailPage = () => {
             </div>
             <nav className="flex items-center mt-2 space-x-2 text-sm text-gray-600 dark:text-gray-400 mb-6">
               {breadcrumbs.map((crumb, index) => (
-                <React.Fragment key={index}>
-                  {crumb.href || crumb.onClick ? (
+                <React.Fragment key={crumb.id || index}>
+                  {(crumb.href || (crumb.clickable && crumb.onClick)) ? (
                     <button
                       onClick={crumb.onClick || (() => navigate(crumb.href))}
                       className="hover:text-gray-900 dark:hover:text-white transition-colors"
@@ -515,7 +573,7 @@ const RetailerDetailPage = () => {
                 <div className="relative inline-block">
                   <select
                     value={selectedCity || ''}
-                    onChange={(e) => setSelectedCityTest({ id: e.target.value, name: cities.find(city => city.id === e.target.value)?.name })}
+                    onChange={(e) => setSelectedCityTest(e.target.value)}
                     className="px-4 py-2 h-[42px] border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-[#014252] text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent appearance-none transition-colors duration-200"
                   >
                     {cities.length === 0 ? (
@@ -548,7 +606,7 @@ const RetailerDetailPage = () => {
           </div>
         )}
         
-        {categoryStack.length > 1 && !isSearch && (
+        {selectedPath.length > 0 && !isSearch && (
           <div className="mb-4 text-sm text-blue-600 dark:text-blue-400 flex flex-wrap gap-1 items-center">
             <button
               onClick={() => handleBreadcrumbClick(-1)}
@@ -556,7 +614,7 @@ const RetailerDetailPage = () => {
             >
               Все категории
             </button>
-            {selectedPath.map((cat, index) => (
+            {selectedPath.slice(0, -1).map((cat, index) => (
               <span key={cat.id} className="flex items-center gap-1">
                 <span>/</span>
                 <button
@@ -567,6 +625,12 @@ const RetailerDetailPage = () => {
                 </button>
               </span>
             ))}
+            {selectedPath.length > 0 && (
+              <span className="flex items-center gap-1">
+                <span>/</span>
+                <span className="font-medium">{selectedPath[selectedPath.length - 1].name}</span>
+              </span>
+            )}
           </div>
         )}
         {loading ? (
@@ -578,13 +642,16 @@ const RetailerDetailPage = () => {
             {error}
           </div>
         ) : isSearch ? (
-          searchResults.length === 0 ? (
+          safeSearchResults.length === 0 ? (
             <div className="flex items-center justify-center min-h-[200px] text-center text-gray-600 dark:text-gray-400">
               Товары не найдены
             </div>
           ) : (
             <>
-              <ProductTable products={searchResults.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage)} />
+              <ProductTable 
+                allProducts={safeSearchResults} // Добавлено: для сортировки
+                products={paginatedSearchResults} // Слайс
+              />
               <Pagination
                 currentPage={currentPage}
                 totalPages={totalPages}
